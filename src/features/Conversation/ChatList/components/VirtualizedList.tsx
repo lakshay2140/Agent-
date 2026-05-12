@@ -12,6 +12,7 @@ import { messageMapKey } from '@/store/chat/utils/messageMapKey';
 import WideScreenContainer from '../../../WideScreenContainer';
 import {
   dataSelectors,
+  inputSelectors,
   messageStateSelectors,
   useConversationStore,
   virtuaListSelectors,
@@ -28,8 +29,11 @@ import DebugInspector, { OPEN_DEV_INSPECTOR } from './AutoScroll/DebugInspector'
 import { useAutoScrollEnabled } from './AutoScroll/useAutoScrollEnabled';
 import BackBottom from './BackBottom';
 
+const CONVERSATION_FOOTER_ID = '__conversation_footer__';
+
 interface VirtualizedListProps {
   dataSource: string[];
+  footerSlot?: ReactNode;
   itemContent: (index: number, data: string) => ReactNode;
 }
 
@@ -38,7 +42,7 @@ interface VirtualizedListProps {
  *
  * Based on ConversationStore data flow, no dependency on global ChatStore.
  */
-const VirtualizedList = memo<VirtualizedListProps>(({ dataSource, itemContent }) => {
+const VirtualizedList = memo<VirtualizedListProps>(({ dataSource, footerSlot, itemContent }) => {
   const virtuaRef = useRef<VListHandle>(null);
   const scrollEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -70,6 +74,7 @@ const VirtualizedList = memo<VirtualizedListProps>(({ dataSource, itemContent })
     isSecondLastMessageFromUser,
     virtuaRef,
   });
+
   const isAutoScrollEnabled = useAutoScrollEnabled();
 
   // Store actions
@@ -143,6 +148,7 @@ const VirtualizedList = memo<VirtualizedListProps>(({ dataSource, itemContent })
         getItemSize: (index) => ref.getItemSize(index),
         getScrollOffset: () => ref.scrollOffset,
         getScrollSize: () => ref.scrollSize,
+        getTotalCount: () => totalCountRef.current,
         getViewportSize: () => ref.viewportSize,
         scrollTo: (offset) => ref.scrollTo(offset),
         scrollToIndex: (index, options) => ref.scrollToIndex(index, options),
@@ -202,20 +208,47 @@ const VirtualizedList = memo<VirtualizedListProps>(({ dataSource, itemContent })
   const atBottom = useConversationStore(virtuaListSelectors.atBottom);
   const scrollToBottom = useConversationStore((s) => s.scrollToBottom);
 
+  // The ChatInput's floating overlay (TodoProgress + QueueTray) covers the
+  // bottom of this scroll viewport like a layer. Extend VList's internal
+  // padding-bottom by the overlay height so the last message can still be
+  // scrolled into view *above* the overlay; the +12 compensates for the
+  // ChatInput's `marginTop: -12` (skipScrollMarginWithList) so the last
+  // message lands exactly on the overlay's top edge.
+  const overlayHeight = useConversationStore(inputSelectors.chatInputOverlayHeight);
+  const paddingBottom = Math.max(24, overlayHeight + 12);
+
+  const dataWithFooter = useMemo(
+    () => (footerSlot ? [...listData, CONVERSATION_FOOTER_ID] : listData),
+    [listData, footerSlot],
+  );
+
+  // Mirror the latest data length into a ref so the scroll-methods registered
+  // once on mount can read the current total count (including spacer/footer)
+  // without re-registering on every render.
+  const totalCountRef = useRef(dataWithFooter.length);
+  totalCountRef.current = dataWithFooter.length;
+
   return (
     <div style={{ height: '100%', position: 'relative' }}>
       {/* Debug Inspector - placed outside VList so it won't be recycled by the virtual list */}
       {OPEN_DEV_INSPECTOR && <DebugInspector />}
       <VList
         bufferSize={typeof window !== 'undefined' ? window.innerHeight : 0}
-        data={listData}
+        data={dataWithFooter}
         keepMounted={keepMountedIndices}
         ref={virtuaRef}
-        style={{ height: '100%', overflowAnchor: 'none', paddingBottom: 24 }}
+        style={{ height: '100%', overflowAnchor: 'none', paddingBottom }}
         onScroll={handleScroll}
         onScrollEnd={handleScrollEnd}
       >
         {(messageId, index): ReactElement => {
+          if (messageId === CONVERSATION_FOOTER_ID) {
+            return (
+              <WideScreenContainer key={messageId} style={{ position: 'relative' }}>
+                {footerSlot}
+              </WideScreenContainer>
+            );
+          }
           if (isSpacerMessage(messageId)) {
             // Only animate the collapse-to-zero (unmount). Any non-zero height
             // change (initial mount, shrink as assistant grows) is applied
@@ -268,6 +301,7 @@ const VirtualizedList = memo<VirtualizedListProps>(({ dataSource, itemContent })
       <WideScreenContainer style={{ position: 'relative' }}>
         <BackBottom
           atBottom={atBottom}
+          bottomOffset={overlayHeight}
           visible={!atBottom}
           onScrollToBottom={() => scrollToBottom(true)}
         />
