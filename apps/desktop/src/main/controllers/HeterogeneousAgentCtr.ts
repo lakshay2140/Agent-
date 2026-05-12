@@ -1,13 +1,17 @@
 import type { ChildProcess } from 'node:child_process';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { unlinkSync } from 'node:fs';
-import { access, appendFile, mkdir, unlink, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { access, appendFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { finished as streamFinished } from 'node:stream/promises';
 
+import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
+import type {
+  AgentInterventionRequestData,
+  AgentInterventionResponseData,
+  AgentStreamEvent,
+} from '@lobechat/agent-gateway-client';
 import type { HeterogeneousAgentSessionError } from '@lobechat/electron-client-ipc';
 import {
   CLAUDE_CODE_CLI_INSTALL_COMMANDS,
@@ -16,10 +20,9 @@ import {
   CODEX_CLI_INSTALL_DOCS_URL,
   HeterogeneousAgentSessionErrorCode,
 } from '@lobechat/electron-client-ipc';
-import type { AskUserBridge } from '@lobechat/heterogeneous-agents/askUser';
-import { AskUserMcpServer } from '@lobechat/heterogeneous-agents/askUser';
 import type { AgentContentBlock } from '@lobechat/heterogeneous-agents/spawn';
 import {
+  AgentSdkEventPipeline,
   AgentStreamPipeline,
   buildAgentInput,
   materializeImageToPath,
@@ -28,7 +31,10 @@ import {
 import { app as electronApp, BrowserWindow } from 'electron';
 
 import { getHeterogeneousAgentDriver } from '@/modules/heterogeneousAgent';
-import type { HeterogeneousAgentImageAttachment } from '@/modules/heterogeneousAgent/types';
+import type {
+  HeterogeneousAgentImageAttachment,
+  HeterogeneousAgentStreamHandle,
+} from '@/modules/heterogeneousAgent/types';
 import { buildProxyEnv } from '@/modules/networkProxy/envBuilder';
 import { detectHeterogeneousCliCommand } from '@/modules/toolDetectors';
 import { createLogger } from '@/utils/logger';
@@ -90,6 +96,22 @@ interface SendPromptParams {
   /** Image attachments to include in the prompt (downloaded from url, cached by id) */
   imageList?: HeterogeneousAgentImageAttachment[];
   /**
+   * How this push should treat any turn that is already in flight on the
+   * SDK channel. Only meaningful on follow-up prompts in streaming-input
+   * mode (LOBE-8804); the first prompt of a session ignores this flag.
+   *
+   * - `'soft'` → push with SDK `priority: 'now'`. In-flight tool finishes
+   *   naturally, but the model's pending verbal reply is dropped and the
+   *   new prompt drives a fresh turn. This matches the renderer-side
+   *   "queue while running, drop in-flight reply on send" UX.
+   * - `'hard'` → `handle.interrupt()` then push. The active tool_use is
+   *   cancelled and the SDK injects a synthetic tool_result rejection so
+   *   the next turn's history stays well-formed.
+   * - `undefined` → plain push, no priority. Used for the first turn or
+   *   for follow-ups that didn't originate from a running operation.
+   */
+  interruptMode?: 'soft' | 'hard';
+  /**
    * Renderer-side operation id stamped onto every emitted `AgentStreamEvent`.
    * Required: producer-side conversion is the V3 contract — by the time events
    * reach the renderer they must already carry the operation they belong to.
@@ -129,23 +151,89 @@ interface SessionInfo {
 
 // ─── Internal session tracking ───
 
+/**
+ * Per-turn promise carried by {@link AgentSession.pendingTurns}.
+ *
+ * Streaming-input mode (LOBE-8804) packs multiple LobeHub-side operations
+ * into one long-lived SDK `query()`. Each `sendPrompt` IPC call registers
+ * an entry here and awaits its resolution; the background pump shifts the
+ * pending op queue on every `system:init` and resolves the entry on the
+ * matching `result` event so each renderer-side `sendPrompt` blocks until
+ * *its* turn finishes (not until the entire session ends).
+ */
+interface SdkPendingTurn {
+  reject: (err: Error) => void;
+  resolve: () => void;
+}
+
 interface AgentSession {
   agentSessionId?: string;
   agentType: string;
   args: string[];
   /**
+   * Cancel handle for the in-flight turn. Spawn-based agents (Codex) leave
+   * this unset and rely on `process` + `killProcessTree`; SDK-driven agents
+   * (Claude Code) set this to `handle.interrupt` once the SDK pump is up so
+   * `cancelSession` aborts only the current turn — the channel + query stay
+   * alive for the next pushed user message. `stopSession` instead closes the
+   * whole handle via {@link sdkHandle}.
+   */
+  cancel?: () => void;
+  /**
    * True when *we* initiated the kill (cancelSession / stopSession / before-quit).
    * The `exit` handler uses this to route signal-induced non-zero exits through
    * the `complete` broadcast instead of surfacing them as runtime errors —
    * SIGINT(130) / SIGTERM(143) / SIGKILL(137) from our own kill paths are
-   * intentional, not agent failures.
+   * intentional, not agent failures. SDK-path equivalent: an `AbortError`
+   * thrown by the iterator is treated as a clean shutdown.
    */
   cancelledByUs?: boolean;
+  /**
+   * Op ids cancelled by the user mid-turn via {@link cancelSession}. The
+   * pump emits the SDK's terminal `result` (which downgrades to a clean
+   * `heteroAgentSessionComplete` broadcast for these ids) and clears the
+   * entry on the way out.
+   */
+  cancelledTurnOps?: Set<string>;
   command: string;
+  /** Op currently consuming SDK output (between `system:init` and `result`). */
+  currentTurnOp?: string;
   cwd?: string;
   env?: Record<string, string>;
+  /**
+   * Op ids waiting for their `system:init` boundary, in push order. The
+   * pump shifts the head on every `init` to update which `operationId` the
+   * pipeline stamps onto subsequent events.
+   */
+  pendingTurnOpQueue?: string[];
+  /**
+   * Per-turn completion futures keyed by `operationId`. Resolved by the
+   * background pump on the matching `result`; rejected if the pump dies
+   * before the turn lands or {@link stopSession} tears down the session
+   * while a turn is in flight.
+   */
+  pendingTurns?: Map<string, SdkPendingTurn>;
   process?: ChildProcess;
   resumeSessionId?: string;
+  /**
+   * SDK driver handle returned by `driver.startStream`. Persisted on the
+   * session record so follow-up `sendPrompt` calls can `pushUserMessage`
+   * into the same channel instead of starting a new `query()`. Cleared in
+   * {@link stopSession} / pump teardown after `handle.close()`.
+   */
+  sdkHandle?: HeterogeneousAgentStreamHandle;
+  /**
+   * Pipeline for the currently active SDK turn. Recreated at every
+   * `system:init` so adapter-local step state starts clean for the next
+   * LobeHub operation while the underlying SDK query stays alive.
+   */
+  sdkPipeline?: AgentSdkEventPipeline;
+  /** Background pump promise; settled once the SDK iterator drains. */
+  sdkPump?: Promise<void>;
+  /** Stderr buffer shared across turns so error reporting has full context. */
+  sdkStderr?: string[];
+  /** Stream trace session shared across turns so each turn appends to one log. */
+  sdkTrace?: CliTraceSession;
   sessionId: string;
 }
 
@@ -166,28 +254,32 @@ interface CliTraceSession {
  *
  * Lifecycle: startSession → sendPrompt → (heteroAgentEvent broadcasts) → stopSession
  */
-interface InterventionSlot {
-  bridge: AskUserBridge;
-  /** Resolves once bridge.events() iterator ends (after `cancelAll`). */
-  pumpDone: Promise<void>;
-  /** Path to the per-op temp `mcp.json` we wrote for `--mcp-config`. */
-  tmpConfigPath: string;
+interface InterventionPendingEntry {
+  /** Identifier (e.g. 'claude-code') for trace/log context. */
+  identifier: string;
+  /** Resolves the SDK `canUseTool` callback with the user's answer. */
+  resolve: (response: AgentInterventionResponseData) => void;
 }
+
+/**
+ * 5-minute wall-clock budget for an unanswered intervention. Matches the
+ * deadline LOBE-8725's bridge used so renderer-side timeout UX is unchanged.
+ * After the deadline the controller resolves with `{ cancelled: true,
+ * cancelReason: 'timeout' }` and the SDK returns a deny payload to the CLI.
+ */
+const INTERVENTION_TIMEOUT_MS = 5 * 60 * 1000;
 
 export default class HeterogeneousAgentCtr extends ControllerModule {
   static override readonly groupName = 'heterogeneousAgent';
 
   private sessions = new Map<string, AgentSession>();
   /**
-   * Per-operation AskUserQuestion bridge state. Keyed by `operationId` so the
-   * `submitIntervention` IPC can route an answer to the right pending MCP
-   * handler regardless of which `sessionId` it belongs to (one session can
-   * fire many ops over its lifetime).
+   * Per-operation pending intervention map. Keyed by `operationId` so the
+   * `submitIntervention` IPC can route an answer back to the right
+   * `canUseTool` callback regardless of which `sessionId` it belongs to (one
+   * session can fire many ops over its lifetime). Inner key is `toolCallId`.
    */
-  private opIdToIntervention = new Map<string, InterventionSlot>();
-  /** Lazy single MCP server, started on first claude-code prompt. */
-  private askUserMcpServer?: AskUserMcpServer;
-  private askUserMcpStartPromise?: Promise<AskUserMcpServer>;
+  private opIdToInterventions = new Map<string, Map<string, InterventionPendingEntry>>();
 
   private resolveSessionCommand(session: AgentSession): string {
     const resolvedCommand = session.command.trim();
@@ -601,90 +693,205 @@ export default class HeterogeneousAgentCtr extends ControllerModule {
     }
   }
 
-  // ─── AskUserQuestion MCP server (LOBE-8725) ───
+  // ─── AskUserQuestion via SDK canUseTool (LOBE-8746) ───
 
   /**
-   * Lazy single-instance MCP server for CC's AskUserQuestion replacement.
-   * First claude-code prompt triggers `start()`; subsequent prompts reuse
-   * the same listener. Concurrent first-callers de-dupe via the in-flight
-   * promise so we don't bind two ports.
+   * Build the SDK `canUseTool` callback that the driver passes straight
+   * into `query({ options: { canUseTool } })`. Closes over `operationId`
+   * / `sessionId` so the matching `submitIntervention` IPC can route the
+   * user's answer back here.
+   *
+   * Tool routing:
+   * - `AskUserQuestion`: emit `agent_intervention_request` on the wire +
+   *   register a pending entry keyed by `tool_use_id`; the IPC resolves it.
+   *   Returns `{ behavior: 'allow', updatedInput: { questions, answers } }`
+   *   on success so the CLI synthesises the tool_result. On cancel/timeout
+   *   returns `{ behavior: 'deny', message: ... }`.
+   * - Everything else: auto-allow with the original input. Per-tool
+   *   approval UI lands in a follow-up; `permissionMode: 'bypassPermissions'`
+   *   means the SDK shouldn't even ask us for these today (but we handle
+   *   it defensively in case the policy changes).
    */
-  private async ensureAskUserMcpServerStarted(): Promise<AskUserMcpServer> {
-    if (this.askUserMcpServer) return this.askUserMcpServer;
-    if (!this.askUserMcpStartPromise) {
-      this.askUserMcpStartPromise = (async () => {
-        const server = new AskUserMcpServer();
-        await server.start();
-        this.askUserMcpServer = server;
-        logger.info('AskUserQuestion MCP server started:', server.url);
-        return server;
-      })().catch((err) => {
-        // Reset so a later sendPrompt can retry; surface the error.
-        this.askUserMcpStartPromise = undefined;
-        logger.error('Failed to start AskUserQuestion MCP server:', err);
-        throw err;
+  private buildCanUseToolCallback(
+    operationId: string | (() => string | undefined),
+    sessionId: string,
+    agentType: string,
+  ): CanUseTool {
+    return async (toolName, input, callbackOptions) => {
+      if (toolName !== 'AskUserQuestion') {
+        return { behavior: 'allow', updatedInput: input };
+      }
+
+      const currentOperationId = typeof operationId === 'function' ? operationId() : operationId;
+      if (!currentOperationId) {
+        return {
+          behavior: 'deny',
+          message: 'No active LobeHub operation is available for this question.',
+        };
+      }
+
+      const toolCallId =
+        typeof callbackOptions.toolUseID === 'string' ? callbackOptions.toolUseID : randomUUID();
+      const deadline = Date.now() + INTERVENTION_TIMEOUT_MS;
+      const identifier = agentType === 'claude-code' ? 'claude-code' : agentType;
+
+      const requestEvent: AgentStreamEvent = {
+        data: {
+          apiName: 'askUserQuestion',
+          arguments: JSON.stringify(input ?? {}),
+          deadline,
+          identifier,
+          toolCallId,
+        } satisfies AgentInterventionRequestData,
+        operationId: currentOperationId,
+        stepIndex: 0,
+        timestamp: Date.now(),
+        type: 'agent_intervention_request',
+      };
+      this.broadcast('heteroAgentEvent', { event: requestEvent, sessionId });
+
+      const answer = await new Promise<AgentInterventionResponseData>((resolve) => {
+        let pending = this.opIdToInterventions.get(currentOperationId);
+        if (!pending) {
+          pending = new Map();
+          this.opIdToInterventions.set(currentOperationId, pending);
+        }
+        const settle = (response: AgentInterventionResponseData) => {
+          clearTimeout(timeoutHandle);
+          callbackOptions.signal.removeEventListener('abort', onAbort);
+          pending?.delete(toolCallId);
+          if (pending?.size === 0) this.opIdToInterventions.delete(currentOperationId);
+          resolve(response);
+        };
+
+        const onAbort = () =>
+          settle({ cancelReason: 'session_ended', cancelled: true, toolCallId });
+        callbackOptions.signal.addEventListener('abort', onAbort, { once: true });
+
+        const timeoutHandle = setTimeout(() => {
+          settle({ cancelReason: 'timeout', cancelled: true, toolCallId });
+        }, INTERVENTION_TIMEOUT_MS);
+
+        pending.set(toolCallId, {
+          identifier,
+          resolve: settle,
+        });
       });
-    }
-    return this.askUserMcpStartPromise;
+
+      // Mirror the terminal state on the wire so a renderer that hasn't yet
+      // received the user's submission (e.g. timeout / session_ended) can
+      // flip its UI out of the `pending` state.
+      const responseEvent: AgentStreamEvent = {
+        data: {
+          cancelReason: answer.cancelReason,
+          cancelled: answer.cancelled,
+          result: answer.result,
+          toolCallId,
+        } satisfies AgentInterventionResponseData,
+        operationId: currentOperationId,
+        stepIndex: 0,
+        timestamp: Date.now(),
+        type: 'agent_intervention_response',
+      };
+      this.broadcast('heteroAgentEvent', { event: responseEvent, sessionId });
+
+      if (answer.cancelled) {
+        const reason = answer.cancelReason ?? 'user_cancelled';
+        const message =
+          reason === 'timeout'
+            ? 'No answer received within the wait window; the user did not respond. Continue without their input or ask in plain text.'
+            : reason === 'session_ended'
+              ? 'The session was ended before the user could respond.'
+              : 'The user cancelled the question.';
+        return { behavior: 'deny', message };
+      }
+
+      // Success path: the SDK requires `updatedInput` to be the same shape
+      // as the original AskUserQuestion input plus an `answers` field. The
+      // `result` should already be `{ questions, answers }`; we fall back
+      // to merging in case the renderer only sent the answers map.
+      const result = (answer.result ?? {}) as Record<string, unknown>;
+      const updatedInput = 'questions' in result ? result : { ...input, answers: result };
+      return { behavior: 'allow', updatedInput };
+    };
   }
 
   /**
-   * Register a per-op AskUserQuestion bridge, write its temp `mcp.json`,
-   * and start pumping the bridge's outbound events into the regular
-   * `heteroAgentEvent` broadcast. Caller must invoke the returned cleanup
-   * after the spawn finishes (success, error, or cancel) to remove the
-   * temp file and tear down the bridge.
-   *
-   * Pump errors are logged but never thrown — they don't fail the spawn.
+   * Tear down every pending intervention for an op (success, error, or
+   * cancel exit path). Each entry resolves with `session_ended` so the SDK
+   * `canUseTool` callback returns a deny payload and the CLI continues
+   * past the unanswered tool_use cleanly.
    */
-  private async setupInterventionForOp(
-    operationId: string,
-    sessionId: string,
-  ): Promise<{ cleanup: () => Promise<void>; tmpConfigPath: string }> {
-    const server = await this.ensureAskUserMcpServerStarted();
-    const bridge = server.registerOperation(operationId);
-    const tmpConfigPath = path.join(os.tmpdir(), `lobe-cc-mcp-${operationId}.json`);
+  private cleanupInterventionsForOp(operationId: string): void {
+    const pending = this.opIdToInterventions.get(operationId);
+    if (!pending) return;
+    for (const [toolCallId, entry] of pending) {
+      entry.resolve({ cancelReason: 'session_ended', cancelled: true, toolCallId });
+    }
+    this.opIdToInterventions.delete(operationId);
+  }
 
-    // `alwaysLoad: true` is the undocumented CC flag that promotes our
-    // server's tool out of the deferred set so the model calls it directly
-    // (no ToolSearch hop). See LOBE-8725 spike notes — falls back to the
-    // 2-hop ToolSearch path if a future CC drops the flag, no breakage.
-    const config = {
-      mcpServers: {
-        lobe_cc: {
-          alwaysLoad: true,
-          type: 'http' as const,
-          url: server.urlForOperation(operationId),
-        },
-      },
-    };
-    await writeFile(tmpConfigPath, JSON.stringify(config), 'utf8');
+  private isSdkInitMessage(message: unknown): boolean {
+    return (
+      !!message &&
+      typeof message === 'object' &&
+      (message as { subtype?: unknown; type?: unknown }).type === 'system' &&
+      (message as { subtype?: unknown; type?: unknown }).subtype === 'init'
+    );
+  }
 
-    // Pump bridge.events() into the `heteroAgentEvent` broadcast. The
-    // iterator only ends after `cancelAll()`, so `pumpDone` resolves at
-    // cleanup time and gates teardown.
-    const pumpDone = (async () => {
-      for await (const event of bridge.events()) {
-        this.broadcast('heteroAgentEvent', { event, sessionId });
-      }
-    })().catch((err) => {
-      logger.warn('AskUserQuestion bridge pump error:', err);
+  private isSdkResultMessage(message: unknown): boolean {
+    return (
+      !!message && typeof message === 'object' && (message as { type?: unknown }).type === 'result'
+    );
+  }
+
+  private registerSdkPendingTurn(session: AgentSession, operationId: string): Promise<void> {
+    session.pendingTurns ??= new Map();
+    session.pendingTurnOpQueue ??= [];
+
+    if (session.pendingTurns.has(operationId)) {
+      throw new Error(`SDK turn is already pending: ${operationId}`);
+    }
+
+    const promise = new Promise<void>((resolve, reject) => {
+      session.pendingTurns?.set(operationId, { reject, resolve });
     });
+    session.pendingTurnOpQueue.push(operationId);
 
-    this.opIdToIntervention.set(operationId, { bridge, pumpDone, tmpConfigPath });
+    return promise;
+  }
 
-    const cleanup = async () => {
-      // Unregistering on the server cancels all bridge pendings AND closes
-      // the events iterator (cancelAll fires from within unregisterOperation).
-      this.askUserMcpServer?.unregisterOperation(operationId);
-      await pumpDone;
-      this.opIdToIntervention.delete(operationId);
-      await unlink(tmpConfigPath).catch(() => {
-        /* file may already be gone if app crashed mid-prompt */
-      });
-    };
+  private removeSdkPendingTurn(session: AgentSession, operationId: string): void {
+    session.pendingTurns?.delete(operationId);
+    const queueIndex = session.pendingTurnOpQueue?.indexOf(operationId) ?? -1;
+    if (queueIndex >= 0) session.pendingTurnOpQueue?.splice(queueIndex, 1);
+  }
 
-    return { cleanup, tmpConfigPath };
+  private settleSdkPendingTurn(session: AgentSession, operationId: string, error?: Error): void {
+    const pending = session.pendingTurns?.get(operationId);
+    this.removeSdkPendingTurn(session, operationId);
+    session.cancelledTurnOps?.delete(operationId);
+    this.cleanupInterventionsForOp(operationId);
+
+    if (!pending) return;
+    if (error) pending.reject(error);
+    else pending.resolve();
+  }
+
+  private settleAllSdkPendingTurns(session: AgentSession, error?: Error): void {
+    const operationIds = [...(session.pendingTurns?.keys() ?? [])];
+    for (const operationId of operationIds) {
+      this.settleSdkPendingTurn(session, operationId, error);
+    }
+    session.pendingTurnOpQueue = [];
+    session.currentTurnOp = undefined;
+  }
+
+  private takeNextSdkTurnOperationId(session: AgentSession): string | undefined {
+    const queued = session.pendingTurnOpQueue?.shift();
+    if (queued) return queued;
+    return session.currentTurnOp ?? session.pendingTurns?.keys().next().value;
   }
 
   // ─── File cache ───
@@ -776,10 +983,41 @@ export default class HeterogeneousAgentCtr extends ControllerModule {
    */
   @IpcMethod()
   async startSession(params: StartSessionParams): Promise<StartSessionResult> {
-    const sessionId = randomUUID();
     const agentType = params.agentType || 'claude-code';
     getHeterogeneousAgentDriver(agentType);
 
+    // Streaming-input reuse (LOBE-8804): if the renderer is resuming a CC
+    // session whose SDK channel is still live in this controller, return
+    // that existing renderer-side sessionId so the follow-up sendPrompt
+    // pushes onto the same `query()` instead of respawning the CLI with
+    // `--resume`. Each renderer-side `sendMessage` mints a fresh sessionId
+    // (the executor calls `startSession` per op), so without this branch
+    // the controller never sees `session.sdkHandle` set on the new entry
+    // and falls back to spawn-mode equivalence.
+    //
+    // Match by agentType + cwd + resumeSessionId so two parallel topics
+    // don't collide on the same `agentSessionId` once one happens to
+    // recycle a CC session id.
+    if (params.resumeSessionId) {
+      for (const [, existing] of this.sessions) {
+        if (
+          existing.agentType === agentType &&
+          existing.sdkHandle?.pushUserMessage &&
+          existing.sdkPump &&
+          existing.agentSessionId === params.resumeSessionId &&
+          (existing.cwd ?? '') === (params.cwd ?? '')
+        ) {
+          logger.info('Session reused (live SDK channel):', {
+            agentType,
+            sessionId: existing.sessionId,
+            agentSessionId: existing.agentSessionId,
+          });
+          return { sessionId: existing.sessionId };
+        }
+      }
+    }
+
+    const sessionId = randomUUID();
     this.sessions.set(sessionId, {
       // If resuming, pre-set the agent session ID so sendPrompt adds --resume
       agentSessionId: params.resumeSessionId,
@@ -808,64 +1046,58 @@ export default class HeterogeneousAgentCtr extends ControllerModule {
     const session = this.sessions.get(params.sessionId);
     if (!session) throw new Error(`Session not found: ${params.sessionId}`);
 
-    const preflightError = await this.getSpawnPreflightError(session);
-    if (preflightError) {
-      this.broadcast('heteroAgentSessionError', {
-        error: preflightError,
-        sessionId: session.sessionId,
-      });
-      throw new Error(preflightError.message);
-    }
+    const driver = getHeterogeneousAgentDriver(session.agentType);
+    const canReuseSdkStream = !!driver.startStream && !!session.sdkHandle?.pushUserMessage;
 
-    // Stand up the AskUserQuestion MCP bridge for claude-code prompts BEFORE
-    // building the spawn plan so the driver can wire the temp config path
-    // into `--mcp-config`. Codex / future agents skip this entirely.
-    const intervention =
-      session.agentType === 'claude-code'
-        ? await this.setupInterventionForOp(params.operationId, session.sessionId).catch((err) => {
-            logger.warn('Failed to set up AskUserQuestion bridge — proceeding without it:', err);
-            return undefined;
-          })
-        : undefined;
-
-    let spawnPlan;
-    let traceSession;
-    let cwd: string;
-    try {
-      const driver = getHeterogeneousAgentDriver(session.agentType);
-      spawnPlan = await driver.buildSpawnPlan({
-        args: session.args,
-        helpers: {
-          buildClaudeStreamJsonInput: (prompt, imageList) =>
-            this.buildStreamJsonInput(prompt, imageList),
-          resolveCliImagePaths: (imageList) => this.resolveCliImagePaths(imageList),
-        },
-        imageList: params.imageList ?? [],
-        mcpConfigPath: intervention?.tmpConfigPath,
-        prompt: params.prompt,
-        resumeSessionId: session.agentSessionId,
-      });
-
-      // Fall back to the user's Desktop so the process never inherits
-      // the Electron parent's cwd (which is `/` when launched from Finder).
-      cwd = session.cwd || electronApp.getPath('desktop');
-      traceSession = await this.createCliTraceSession({
-        cliArgs: spawnPlan.args,
-        cwd,
-        imageList: params.imageList ?? [],
-        session,
-        stdinPayload: spawnPlan.stdinPayload,
-      });
-    } catch (err) {
-      // We never made it to spawn — the `proc.on('exit')` cleanup path
-      // won't run, so tear the intervention bridge down right here.
-      if (intervention) {
-        await intervention.cleanup().catch((cleanupErr) => {
-          logger.warn('AskUserQuestion cleanup error during pre-spawn failure:', cleanupErr);
+    if (!canReuseSdkStream) {
+      const preflightError = await this.getSpawnPreflightError(session);
+      if (preflightError) {
+        this.broadcast('heteroAgentSessionError', {
+          error: preflightError,
+          sessionId: session.sessionId,
         });
+        throw new Error(preflightError.message);
       }
-      throw err;
     }
+
+    // SDK-backed transport (Claude Code): the driver pumps already-parsed
+    // provider messages, no child process to babysit here. `runSdkStream`
+    // broadcasts its own session-error and rethrows so the renderer's IPC
+    // promise rejects, matching the spawn path. Codex still goes through
+    // the spawn path below.
+    if (driver.startStream) {
+      await this.runSdkStream(session, params, driver);
+      return;
+    }
+
+    if (!driver.buildSpawnPlan) {
+      throw new Error(
+        `Driver for ${session.agentType} implements neither startStream nor buildSpawnPlan`,
+      );
+    }
+
+    const spawnPlan = await driver.buildSpawnPlan({
+      args: session.args,
+      helpers: {
+        buildClaudeStreamJsonInput: (prompt, imageList) =>
+          this.buildStreamJsonInput(prompt, imageList),
+        resolveCliImagePaths: (imageList) => this.resolveCliImagePaths(imageList),
+      },
+      imageList: params.imageList ?? [],
+      prompt: params.prompt,
+      resumeSessionId: session.agentSessionId,
+    });
+
+    // Fall back to the user's Desktop so the process never inherits the
+    // Electron parent's cwd (which is `/` when launched from Finder).
+    const cwd = session.cwd || electronApp.getPath('desktop');
+    const traceSession = await this.createCliTraceSession({
+      cliArgs: spawnPlan.args,
+      cwd,
+      imageList: params.imageList ?? [],
+      session,
+      stdinPayload: spawnPlan.stdinPayload,
+    });
     const useStdin = spawnPlan.stdinPayload !== undefined;
     const cliArgs = spawnPlan.args;
 
@@ -984,15 +1216,6 @@ export default class HeterogeneousAgentCtr extends ControllerModule {
         void stdoutDrained
           .then(() => stdoutBroadcastQueue)
           .finally(async () => {
-            // Tear down the AskUserQuestion bridge / temp `mcp.json` for this
-            // op. Pending MCP handlers get a `session_ended` cancellation so
-            // they return cleanly even if CC was killed mid-tool-call.
-            if (intervention) {
-              await intervention.cleanup().catch((err) => {
-                logger.warn('AskUserQuestion cleanup error:', err);
-              });
-            }
-
             void this.writeCliTraceJson(traceSession, 'exit.json', {
               code,
               finishedAt: new Date().toISOString(),
@@ -1032,6 +1255,322 @@ export default class HeterogeneousAgentCtr extends ControllerModule {
           });
       });
     });
+  }
+
+  /**
+   * SDK-backed transport for Claude Code. The driver yields parsed provider
+   * messages directly (no JSONL framing); we pump them through
+   * `AgentSdkEventPipeline` (same adapter as the spawn path) and broadcast
+   * the resulting `AgentStreamEvent`s.
+   *
+   * Streaming-input mode keeps the SDK `query()` alive at session scope.
+   * Each `sendPrompt` registers a per-turn promise, pushes a user message
+   * through the driver's channel, and resolves when that turn's `result`
+   * arrives. `cancelSession` interrupts only the current turn; `stopSession`
+   * / app quit close the whole SDK handle.
+   *
+   * The SDK doesn't fall back to its bundled platform binary because
+   * `apps/desktop/.pnpmfile.cjs` strips those optional deps at install — we
+   * also require `pathToClaudeCodeExecutable` at the driver boundary so a
+   * missing system `claude` surfaces as `CliNotFound` instead of a confusing
+   * ENOENT from somewhere inside the SDK.
+   */
+  private async runSdkStream(
+    session: AgentSession,
+    params: SendPromptParams,
+    driver: ReturnType<typeof getHeterogeneousAgentDriver>,
+  ): Promise<void> {
+    if (session.sdkHandle?.pushUserMessage && session.sdkPump) {
+      // Translate LobeHub's interruptMode to the right SDK control surface.
+      // Hard: interrupt() before push — aborts the active tool_use with a
+      // synthetic rejection so the next turn's history is well-formed.
+      // Soft: push with priority='now' — lets the tool finish, drops the
+      // model's in-flight verbal reply, pivots to the new prompt.
+      // Undefined: plain push (first prompt or no running op to pivot from).
+      let pushPriority: 'now' | 'later' | undefined;
+      if (params.interruptMode === 'hard') {
+        // Mark the about-to-be-aborted turn so its terminal `result` doesn't
+        // surface as an error toast; the user initiated this cancel via the
+        // hard-interrupt enqueue.
+        const interruptedOp = session.currentTurnOp ?? session.pendingTurnOpQueue?.[0];
+        if (interruptedOp) {
+          session.cancelledTurnOps ??= new Set();
+          session.cancelledTurnOps.add(interruptedOp);
+        }
+        try {
+          await session.sdkHandle.interrupt?.();
+        } catch (err) {
+          logger.warn('handle.interrupt threw on hard push (continuing):', err);
+        }
+      } else if (params.interruptMode === 'soft') {
+        pushPriority = 'now';
+      }
+
+      const pendingTurn = this.registerSdkPendingTurn(session, params.operationId);
+      try {
+        await session.sdkHandle.pushUserMessage({
+          imageList: params.imageList ?? [],
+          priority: pushPriority,
+          prompt: params.prompt,
+        });
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        this.removeSdkPendingTurn(session, params.operationId);
+        this.cleanupInterventionsForOp(params.operationId);
+        throw error;
+      }
+
+      await pendingTurn;
+      return;
+    }
+
+    const cwd = session.cwd || electronApp.getPath('desktop');
+    const command = this.resolveSessionCommand(session);
+    const cliStatus = await detectHeterogeneousCliCommand(
+      session.agentType === 'claude-code' ? 'claude-code' : 'codex',
+      command,
+    );
+    if (!cliStatus?.available || !cliStatus.path) {
+      const sessionError =
+        this.buildCliMissingError(session) ?? `Claude Code CLI not found: ${command}`;
+      this.broadcast('heteroAgentSessionError', {
+        error: sessionError,
+        sessionId: session.sessionId,
+      });
+      throw new Error(typeof sessionError === 'string' ? sessionError : sessionError.message);
+    }
+
+    const proxyEnv = buildProxyEnv(this.app.storeManager.get('networkProxy'));
+    const env = { ...process.env, ...proxyEnv, ...session.env };
+
+    const traceSession = await this.createCliTraceSession({
+      cliArgs: session.args,
+      cwd,
+      imageList: params.imageList ?? [],
+      session,
+      stdinPayload: undefined,
+    });
+    const pendingTurn = this.registerSdkPendingTurn(session, params.operationId);
+
+    const ac = new AbortController();
+    session.cancel = () => ac.abort();
+    const stderrChunks: string[] = [];
+
+    logger.info(
+      'Starting SDK stream:',
+      session.agentType,
+      `(cwd: ${cwd}, claude: ${cliStatus.path})`,
+    );
+
+    const canUseTool = this.buildCanUseToolCallback(
+      () => session.currentTurnOp ?? session.pendingTurnOpQueue?.[0] ?? params.operationId,
+      session.sessionId,
+      session.agentType,
+    );
+
+    let handle;
+    try {
+      handle = await driver.startStream!({
+        abortSignal: ac.signal,
+        args: session.args,
+        // Pin image caching to the desktop's own storage. The workspace `cwd`
+        // is off-limits — it may be read-only and we don't litter user
+        // projects with hidden cache folders.
+        cacheDir: this.fileCacheDir,
+        canUseTool,
+        cwd,
+        env,
+        helpers: {
+          buildClaudeStreamJsonInput: (prompt, imageList) =>
+            this.buildStreamJsonInput(prompt, imageList),
+          resolveCliImagePaths: (imageList) => this.resolveCliImagePaths(imageList),
+        },
+        imageList: params.imageList ?? [],
+        onStderr: (chunk) => {
+          void this.appendCliTraceFile(traceSession, 'stderr.log', chunk);
+          stderrChunks.push(chunk);
+        },
+        pathToClaudeCodeExecutable: cliStatus.path,
+        prompt: params.prompt,
+        resumeSessionId: session.agentSessionId,
+      });
+    } catch (err) {
+      session.cancel = undefined;
+      logger.error('SDK startStream failed:', err);
+      this.removeSdkPendingTurn(session, params.operationId);
+      this.cleanupInterventionsForOp(params.operationId);
+      void this.writeCliTraceJson(traceSession, 'process-error.json', {
+        message: err instanceof Error ? err.message : String(err),
+        name: err instanceof Error ? err.name : 'Error',
+      });
+      await this.flushCliTrace(traceSession);
+      const sessionError = this.getSessionErrorPayload(err, session);
+      this.broadcast('heteroAgentSessionError', {
+        error: sessionError,
+        sessionId: session.sessionId,
+      });
+      throw new Error(typeof sessionError === 'string' ? sessionError : sessionError.message, {
+        cause: err,
+      });
+    }
+
+    session.sdkHandle = handle;
+    session.sdkStderr = stderrChunks;
+    session.sdkTrace = traceSession;
+    session.cancel = () => {
+      const operationId = session.currentTurnOp ?? session.pendingTurnOpQueue?.[0];
+      if (operationId) {
+        session.cancelledTurnOps ??= new Set();
+        session.cancelledTurnOps.add(operationId);
+      }
+      void handle.interrupt?.();
+    };
+
+    // Same ordering guarantee as the spawn path: serialize broadcast batches
+    // so events emitted from in-flight `process()` calls land before flush()'s
+    // final batch — `pipeline.process` is synchronous today but the chain is
+    // free + keeps the codepaths shaped alike.
+    let broadcastQueue: Promise<void> = Promise.resolve();
+    const enqueueBatch = (
+      events: ReturnType<AgentSdkEventPipeline['process']>,
+      pipeline: AgentSdkEventPipeline,
+    ) => {
+      if (events.length === 0) return;
+      broadcastQueue = broadcastQueue.then(() => {
+        if (pipeline.sessionId && pipeline.sessionId !== session.agentSessionId) {
+          session.agentSessionId = pipeline.sessionId;
+        }
+        for (const event of events) {
+          this.broadcast('heteroAgentEvent', { event, sessionId: session.sessionId });
+        }
+      });
+    };
+
+    session.sdkPump = (async () => {
+      try {
+        for await (const message of handle.messages) {
+          void this.appendCliTraceFile(
+            traceSession,
+            'messages.jsonl',
+            `${JSON.stringify(message)}\n`,
+          );
+
+          if (this.isSdkInitMessage(message)) {
+            const operationId = this.takeNextSdkTurnOperationId(session);
+            if (operationId) {
+              session.currentTurnOp = operationId;
+              session.sdkPipeline = new AgentSdkEventPipeline({
+                agentType: session.agentType,
+                operationId,
+              });
+            }
+          }
+
+          if (!session.sdkPipeline) {
+            const operationId =
+              session.currentTurnOp ??
+              session.pendingTurns?.keys().next().value ??
+              params.operationId;
+            session.currentTurnOp = operationId;
+            session.sdkPipeline = new AgentSdkEventPipeline({
+              agentType: session.agentType,
+              operationId,
+            });
+          }
+
+          const pipeline = session.sdkPipeline;
+          const currentOperationId = session.currentTurnOp;
+          const isTurnResult = this.isSdkResultMessage(message);
+          const shouldSuppressCancelledError =
+            !!currentOperationId && !!session.cancelledTurnOps?.has(currentOperationId);
+          const events = pipeline
+            .process(message)
+            .filter((event) => !(shouldSuppressCancelledError && event.type === 'error'));
+          enqueueBatch(events, pipeline);
+
+          if (isTurnResult) {
+            await broadcastQueue;
+            if (currentOperationId) {
+              this.settleSdkPendingTurn(session, currentOperationId);
+            }
+            session.currentTurnOp = undefined;
+            session.sdkPipeline = undefined;
+            this.broadcast('heteroAgentSessionComplete', { sessionId: session.sessionId });
+          }
+        }
+
+        if (session.sdkPipeline) enqueueBatch(session.sdkPipeline.flush(), session.sdkPipeline);
+        await broadcastQueue;
+
+        void this.writeCliTraceJson(traceSession, 'exit.json', {
+          cancelledByUs: !!session.cancelledByUs,
+          finishedAt: new Date().toISOString(),
+        });
+        await this.flushCliTrace(traceSession);
+        this.settleAllSdkPendingTurns(
+          session,
+          new Error('Claude Code SDK stream ended before the pending turn completed.'),
+        );
+      } catch (err) {
+        await broadcastQueue.catch(() => {
+          /* already logged */
+        });
+
+        // AbortError or cancelledByUs → clean shutdown (mirrors the spawn path's
+        // signal-induced-exit treatment so user cancels and Electron quits don't
+        // pollute topics with misleading "Agent error" messages).
+        const isAbort =
+          err instanceof Error &&
+          (err.name === 'AbortError' || /aborted|cancelled/i.test(err.message));
+        if (session.cancelledByUs || isAbort) {
+          void this.writeCliTraceJson(traceSession, 'exit.json', {
+            cancelledByUs: true,
+            finishedAt: new Date().toISOString(),
+            reason: 'abort',
+          });
+          await this.flushCliTrace(traceSession);
+          this.settleAllSdkPendingTurns(session);
+          this.broadcast('heteroAgentSessionComplete', { sessionId: session.sessionId });
+        } else {
+          logger.error('SDK stream iterator error:', err);
+          void this.writeCliTraceJson(traceSession, 'process-error.json', {
+            message: err instanceof Error ? err.message : String(err),
+            name: err instanceof Error ? err.name : 'Error',
+            stderrTail: stderrChunks.join('').slice(-1000),
+          });
+          await this.flushCliTrace(traceSession);
+          const sessionError = this.getSessionErrorPayload(err, session);
+          this.broadcast('heteroAgentSessionError', {
+            error: sessionError,
+            sessionId: session.sessionId,
+          });
+          const error = new Error(
+            typeof sessionError === 'string' ? sessionError : sessionError.message,
+            { cause: err },
+          );
+          this.settleAllSdkPendingTurns(session, error);
+        }
+      } finally {
+        session.cancel = undefined;
+        try {
+          handle.close();
+        } catch (closeErr) {
+          logger.warn('SDK handle close error:', closeErr);
+        }
+        if (session.sdkHandle === handle) {
+          session.sdkHandle = undefined;
+          session.sdkPump = undefined;
+          session.sdkPipeline = undefined;
+          session.sdkStderr = undefined;
+          session.sdkTrace = undefined;
+        }
+      }
+    })();
+    void session.sdkPump.catch(() => {
+      /* pump settles pending turn promises itself */
+    });
+
+    await pendingTurn;
   }
 
   /**
@@ -1076,21 +1615,48 @@ export default class HeterogeneousAgentCtr extends ControllerModule {
   }
 
   /**
-   * Cancel an ongoing session: SIGINT the CC tree, escalate to SIGKILL after
-   * 2s if the CLI hasn't exited (some tool calls swallow SIGINT). The
-   * `exit` handler on the spawned proc broadcasts completion and clears
-   * `session.process`, so the escalation is a no-op when the graceful path
-   * already landed.
+   * Cancel an ongoing session.
+   *
+   * SDK path (CC): call `session.cancel` (the SDK `AbortController.abort`),
+   * which makes the iterator throw `AbortError` — `runSdkStream`'s catch
+   * routes that through `heteroAgentSessionComplete`.
+   *
+   * Spawn path (Codex): SIGINT the process tree, escalate to SIGKILL after
+   * 2s if the CLI hasn't exited.
    */
   @IpcMethod()
   async cancelSession(params: CancelSessionParams): Promise<void> {
     const session = this.sessions.get(params.sessionId);
-    if (!session?.process || session.process.killed) return;
+    if (!session) return;
 
+    if (session.sdkHandle?.interrupt) {
+      const operationId = session.currentTurnOp ?? session.pendingTurnOpQueue?.[0];
+      if (operationId) {
+        session.cancelledTurnOps ??= new Set();
+        session.cancelledTurnOps.add(operationId);
+      }
+      try {
+        await session.sdkHandle.interrupt();
+      } catch (err) {
+        logger.warn('SDK interrupt handle threw:', err);
+      }
+      return;
+    }
+
+    if (session.cancel) {
+      session.cancelledByUs = true;
+      try {
+        session.cancel();
+      } catch (err) {
+        logger.warn('SDK cancel handle threw:', err);
+      }
+      return;
+    }
+
+    if (!session.process || session.process.killed) return;
     session.cancelledByUs = true;
     const proc = session.process;
     this.killProcessTree(proc, 'SIGINT');
-
     setTimeout(() => {
       if (session.process === proc && !proc.killed) {
         logger.warn('Session did not exit after SIGINT, escalating to SIGKILL:', params.sessionId);
@@ -1107,7 +1673,22 @@ export default class HeterogeneousAgentCtr extends ControllerModule {
     const session = this.sessions.get(params.sessionId);
     if (!session) return;
 
-    if (session.process && !session.process.killed) {
+    if (session.sdkHandle) {
+      session.cancelledByUs = true;
+      try {
+        session.sdkHandle.close();
+      } catch (err) {
+        logger.warn('SDK handle close threw on stopSession:', err);
+      }
+      this.settleAllSdkPendingTurns(session);
+    } else if (session.cancel) {
+      session.cancelledByUs = true;
+      try {
+        session.cancel();
+      } catch (err) {
+        logger.warn('SDK cancel handle threw on stopSession:', err);
+      }
+    } else if (session.process && !session.process.killed) {
       session.cancelledByUs = true;
       const proc = session.process;
       this.killProcessTree(proc, 'SIGTERM');
@@ -1128,44 +1709,32 @@ export default class HeterogeneousAgentCtr extends ControllerModule {
 
   /**
    * Renderer → main: deliver the user's answer to a pending CC AskUserQuestion
-   * (or signal cancellation). The matching bridge resolves its blocked
-   * `pending()` Promise, the local MCP handler returns to CC, and CC's
-   * `tool_result` flows back through the normal stream pipeline.
+   * (or signal cancellation). Resolves the SDK `canUseTool` callback's
+   * pending Promise, the SDK CLI returns the `tool_result` to the model.
    *
    * Idempotent — late submissions for already-resolved tool calls are no-ops.
-   * No-op when called for an unknown opId; the bridge may have been cleaned
-   * up already (op finished / cancelled).
+   * No-op when called for an unknown op; the pending map may have been
+   * cleaned up already (op finished / cancelled).
    */
   @IpcMethod()
   async submitIntervention(params: SubmitInterventionParams): Promise<void> {
-    const slot = this.opIdToIntervention.get(params.operationId);
-    if (!slot) {
-      logger.warn('submitIntervention: no active intervention for operationId', params.operationId);
+    const pending = this.opIdToInterventions.get(params.operationId);
+    const entry = pending?.get(params.toolCallId);
+    if (!entry) {
+      logger.warn(
+        'submitIntervention: no active intervention for',
+        params.operationId,
+        params.toolCallId,
+      );
       return;
     }
-    slot.bridge.resolve(params.toolCallId, {
+    entry.resolve({
       cancelReason: params.cancelled ? (params.cancelReason ?? 'user_cancelled') : undefined,
       cancelled: params.cancelled,
       result: params.result,
+      toolCallId: params.toolCallId,
     });
   }
-
-  /**
-   * Synchronously unlink every pending intervention's temp `mcp.json`. The
-   * async exit-handler cleanup loses to Electron's main-process teardown
-   * often enough that we'd leak `lobe-cc-mcp-<opId>.json` files into
-   * `os.tmpdir()` on real shutdowns; sync unlink here is the only reliable
-   * guarantee. Safe to call multiple times.
-   */
-  private unlinkPendingInterventionConfigsSync = (): void => {
-    for (const [, intervention] of this.opIdToIntervention) {
-      try {
-        unlinkSync(intervention.tmpConfigPath);
-      } catch {
-        /* file may already be gone — fine */
-      }
-    }
-  };
 
   /**
    * Cleanup on app quit. `before-quit` covers the user-driven Cmd+Q /
@@ -1174,25 +1743,37 @@ export default class HeterogeneousAgentCtr extends ControllerModule {
    */
   afterAppReady() {
     electronApp.on('before-quit', () => {
-      this.unlinkPendingInterventionConfigsSync();
       for (const [, session] of this.sessions) {
-        if (session.process && !session.process.killed) {
+        if (session.sdkHandle) {
+          session.cancelledByUs = true;
+          try {
+            session.sdkHandle.close();
+          } catch {
+            /* handle may already be closed — fine */
+          }
+          this.settleAllSdkPendingTurns(session);
+        } else if (session.cancel) {
+          session.cancelledByUs = true;
+          try {
+            session.cancel();
+          } catch {
+            /* abort handle may already be cleared — fine */
+          }
+        } else if (session.process && !session.process.killed) {
           session.cancelledByUs = true;
           this.killProcessTree(session.process, 'SIGTERM');
         }
       }
+      // Resolve any still-pending interventions with `session_ended` so the
+      // SDK callback returns a deny payload and the SDK transport settles
+      // without leaving the renderer's intervention UI on `pending`.
+      for (const operationId of this.opIdToInterventions.keys()) {
+        this.cleanupInterventionsForOp(operationId);
+      }
       this.sessions.clear();
-      // The exit handlers will tear each per-op intervention down, but if
-      // CC's stdio close races shutdown we'd leave the MCP server bound to
-      // a port. Stopping it here cancels every still-pending bridge with
-      // `session_ended` and closes the listener.
-      void this.askUserMcpServer?.stop().catch((err) => {
-        logger.warn('AskUserQuestion MCP server stop error:', err);
-      });
     });
 
     const onSignal = (signal: NodeJS.Signals) => {
-      this.unlinkPendingInterventionConfigsSync();
       // Defer to Electron's normal quit flow so the rest of the app gets a
       // chance to tear down. The `before-quit` handler above is idempotent.
       try {
