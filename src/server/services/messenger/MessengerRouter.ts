@@ -19,6 +19,7 @@ import type { LobeChatDatabase } from '@/database/type';
 import { getAgentRuntimeRedisClient } from '@/server/modules/AgentRuntime/redis';
 import { AiAgentService } from '@/server/services/aiAgent';
 import { AgentBridgeService } from '@/server/services/bot/AgentBridgeService';
+import { buildBotContext } from '@/server/services/bot/buildBotContext';
 import type { PlatformClient } from '@/server/services/bot/platforms';
 import { renderInlineError } from '@/server/services/bot/replyTemplate';
 
@@ -66,6 +67,16 @@ interface MessengerCommandContext {
    *  public channel this is the slash-invocation channel; for text it's the
    *  DM thread. */
   chatId: string;
+  /** Discord slash command interaction handle. Present only when dispatched
+   *  by `handleSlashCommand` on Discord — handlers that emit interactive UI
+   *  (e.g. `/agents` picker) must complete the deferred interaction via the
+   *  follow-up webhook, otherwise Discord shows "Thinking..." indefinitely
+   *  and eventually flips to "The application did not respond". */
+  interaction?: { applicationId: string; token: string };
+  /** True when the command was invoked from a 1:1 DM. Commands that surface
+   *  user-private UI (e.g. `/agents` picker) widen private replies into
+   *  ephemerals when this is false so the channel doesn't see them. */
+  isDM: boolean;
   link: MessengerAccountLinkItem | undefined;
   message?: Message;
   platform: MessengerPlatform;
@@ -91,6 +102,29 @@ const HELP_TEXT = [
   '• /new — start a new conversation',
   '• /stop — stop the current execution',
 ].join('\n');
+
+/**
+ * Pull the Discord interaction id + token off a chat-sdk slash event so
+ * handlers can complete the deferred interaction via the follow-up webhook.
+ *
+ * chat-adapter-discord exposes the raw Discord interaction object on
+ * `event.raw` (see `chat` SlashCommandEvent: "Platform-specific raw payload"),
+ * which carries `application_id` and `token`. Returns undefined for other
+ * platforms or when the shape doesn't match (defensive — the patch only
+ * fires for Discord today).
+ */
+const extractDiscordInteractionContext = (
+  platform: MessengerPlatform,
+  event: SlashCommandEvent,
+): { applicationId: string; token: string } | undefined => {
+  if (platform !== 'discord') return undefined;
+  const raw = event.raw as { application_id?: unknown; token?: unknown } | null | undefined;
+  if (!raw || typeof raw !== 'object') return undefined;
+  if (typeof raw.application_id !== 'string' || typeof raw.token !== 'string') {
+    return undefined;
+  }
+  return { applicationId: raw.application_id, token: raw.token };
+};
 
 /** Parse a leading `/cmd` (with optional args) out of a message. Returns null
  *  when the message isn't a command. Strips a trailing `@BotName` so commands
@@ -318,7 +352,11 @@ export class MessengerRouter {
     const platform = creds.platform;
     const tenantId = creds.tenantId;
 
-    const handle = async (thread: any, message: Message): Promise<void> => {
+    const handle = async (
+      thread: any,
+      message: Message,
+      bridgeMethod: 'handleMention' | 'handleSubscribedMessage',
+    ): Promise<void> => {
       if (message.author.isBot === true) return;
 
       const senderId = message.author.userId;
@@ -328,6 +366,13 @@ export class MessengerRouter {
       }
 
       const chatId = client.extractChatId(thread.id);
+      // Channel `@mention` (Slack today) — `thread.isDM` is false. The
+      // unlinked path swaps to an ephemeral so the link prompt is visible
+      // only to the mentioner; the no-active-agent prompt is also routed
+      // ephemerally for the same reason. The chat-sdk thread.id carries
+      // the platform's thread anchor (Slack: `slack:<channel>:<threadTs>`)
+      // which the binder splits when posting in-thread.
+      const isChannelMention = thread.isDM === false;
       const link = await MessengerAccountLinkModel.findByPlatformUser(
         serverDB,
         platform,
@@ -340,16 +385,36 @@ export class MessengerRouter {
         if (parsed) {
           const command = this.commands.find((c) => c.name === parsed.name);
           if (command) {
+            // Text-path command reply: in a DM `chat.postMessage` is fine
+            // (the conversation is private already). In a channel `@mention`
+            // we must NOT broadcast — `/new`, `/stop`, `/start` etc. all
+            // surface user-private state. Route the reply through
+            // `replyEphemeral` so only the invoker sees it. Anchor in the
+            // mention's thread (Slack `thread_ts`) so the response sits next
+            // to the trigger. Platforms without `replyEphemeral` (Telegram)
+            // fall back to the regular DM path.
+            const channelThreadTs = isChannelMention ? String(thread.id).split(':')[2] : undefined;
+            const reply =
+              isChannelMention && binder.replyEphemeral
+                ? (text: string) =>
+                    binder.replyEphemeral!({
+                      channelId: chatId,
+                      text,
+                      threadTs: channelThreadTs,
+                      userId: senderId,
+                    })
+                : (text: string) => binder.sendDmText(chatId, text);
             await command.handler({
               args: parsed.args,
               authorUserId: senderId,
               authorUserName: message.author.userName,
               binder,
               chatId,
+              isDM: !isChannelMention,
               link,
               message,
               platform,
-              reply: (text) => binder.sendDmText(chatId, text),
+              reply,
               serverDB,
               source: 'text',
               tenantId,
@@ -361,24 +426,49 @@ export class MessengerRouter {
           // "/foo" prompts the user typed still reach them.
         }
 
-        // Unbound sender → trigger link flow
+        // Unbound sender → trigger link flow. For a channel mention pass
+        // the raw thread.id so the binder can post the prompt as an
+        // ephemeral anchored in the mention's thread instead of a public
+        // DM-style message.
         if (!link) {
           await binder.handleUnlinkedMessage({
             authorUserId: senderId,
             authorUserName: message.author.userName,
+            channelMentionThreadId: isChannelMention ? thread.id : undefined,
             chatId,
             message,
           });
           return;
         }
 
-        // Bound but no active agent → prompt the user to pick one via /agents
+        // Bound but no active agent → prompt the user to pick one via /agents.
+        // In a channel, route the prompt ephemerally so the entire channel
+        // doesn't see the system message.
         if (!link.activeAgentId) {
-          await binder.sendDmText(chatId, 'No active agent selected. Send /agents to pick one.');
+          const noAgentText = 'No active agent selected. Send /agents to pick one.';
+          if (isChannelMention && binder.replyEphemeral) {
+            const threadTs = String(thread.id).split(':')[2];
+            await binder.replyEphemeral({
+              channelId: chatId,
+              text: noAgentText,
+              threadTs,
+              userId: senderId,
+            });
+          } else {
+            await binder.sendDmText(chatId, noAgentText);
+          }
           return;
         }
 
-        await this.dispatchToAgent(thread, message, client, link, link.activeAgentId, platform);
+        await this.dispatchToAgent(
+          thread,
+          message,
+          client,
+          link,
+          link.activeAgentId,
+          platform,
+          bridgeMethod,
+        );
       } catch (error) {
         log('handle: handler error: %O', error);
         try {
@@ -389,70 +479,58 @@ export class MessengerRouter {
       }
     };
 
-    // Chat SDK routes 1:1 conversations to `onDirectMessage`. Follow-up messages
-    // in a subscribed thread go to `onSubscribedMessage`. Messenger is currently
-    // DM-only, so wire the same handler to both — and `thread.subscribe()` on
-    // first contact so future messages (which arrive as "subscribed" rather
-    // than "direct") still route here. `onNewMessage(/./)` does NOT match DMs;
-    // those fall through to `onNewMention` if `onDirectMessage` is unregistered.
-    bot.onDirectMessage(async (thread, message, _channel, _context?: MessageContext) => {
-      log('onDirectMessage: install=%s, msgId=%s', creds.installationKey, (message as any).id);
-      try {
-        await thread.subscribe();
-      } catch {
-        /* idempotent — first contact creates the subscription, later calls no-op */
-      }
-      await handle(thread, message);
-    });
-
+    // We intentionally do NOT register `onDirectMessage`. Chat SDK
+    // short-circuits the DM dispatch when that handler is registered
+    // (`chat` core: `dispatchToHandlers` fires DM handlers and returns
+    // before the `isSubscribed` check), which kills the subscription-based
+    // routing that lets follow-up messages reuse the cached topicId.
+    //
+    // Without an `onDirectMessage` handler, chat-sdk forces `isMention =
+    // true` for DMs and falls through to the standard subscription dispatch
+    // (mirrors `BotMessageRouter`, which doesn't register `onDirectMessage`
+    // either):
+    //   - First DM → not subscribed yet → `onNewMention` →
+    //     `handleMention` opens a topic and subscribes the thread.
+    //   - Follow-up DM → subscribed → `onSubscribedMessage` →
+    //     `handleSubscribedMessage` reads the cached topicId and continues.
+    //
+    // For channel threads we don't worry about subscribing hijacking
+    // chatter — `onSubscribedMessage` already gates on `thread.isDM ||
+    // message.isMention === true` (same pattern as `BotMessageRouter`), so
+    // unrelated replies from other users are filtered out before dispatch.
     bot.onSubscribedMessage(async (thread, message, _context?: MessageContext) => {
       log('onSubscribedMessage: install=%s, msgId=%s', creds.installationKey, (message as any).id);
-      await handle(thread, message);
-    });
-
-    // First-touch @mention in a non-DM context (Slack channel, Discord guild
-    // channel). Without this, an unlinked user's first interaction would be
-    // dropped — chat-sdk routes channel mentions to `onNewMention`, not the
-    // DM/subscribed paths above. We treat the unlinked case as "DM the user
-    // a link button"; the runtime is DM-only today (see binder docstrings),
-    // so a linked user's channel mention is intentionally a no-op.
-    bot.onNewMention(async (thread, message, _context?: MessageContext) => {
-      if (message.author.isBot === true) return;
-      const senderId = message.author.userId;
-      if (!senderId) {
-        log('onNewMention: missing author.userId, dropping');
+      const isAddressedToBot = thread.isDM || message.isMention === true;
+      if (!isAddressedToBot) {
+        log(
+          'onSubscribedMessage: skip non-mention in subscribed channel thread, install=%s',
+          creds.installationKey,
+        );
         return;
       }
+      // Follow-up on a subscribed thread (DM after the first touch, or a
+      // subscribed channel thread). `handleSubscribedMessage` reads the
+      // cached topicId from chat-sdk thread state and continues that topic;
+      // it falls back to `handleMention` internally if no topicId is cached.
+      await handle(thread, message, 'handleSubscribedMessage');
+    });
+
+    // First-touch entry point for any non-subscribed conversation:
+    //   - DMs (chat-sdk forces `isMention = true` for them — see the
+    //     comment above).
+    //   - Channel `@mention`s where the parent thread isn't subscribed yet.
+    // `handleMention` opens a fresh topic, writes the topicId into chat-sdk
+    // thread state, and (for subscribable platforms / threads — see
+    // `client.shouldSubscribe`) subscribes the thread so subsequent
+    // messages route through `onSubscribedMessage` and continue the topic.
+    bot.onNewMention(async (thread, message, _context?: MessageContext) => {
       log(
         'onNewMention: install=%s, msgId=%s, threadId=%s',
         creds.installationKey,
         (message as any).id,
         thread.id,
       );
-      try {
-        const link = await MessengerAccountLinkModel.findByPlatformUser(
-          serverDB,
-          platform,
-          senderId,
-          tenantId,
-        );
-        if (link) return;
-
-        // Route the link prompt to the user's DM, never the public channel —
-        // the verify-im URL carries a one-shot token. Slack's chat.postMessage
-        // auto-opens an IM when the channel argument is a user id; Discord's
-        // binder calls openDM(authorUserId) and ignores chatId; Telegram uses
-        // the user's chat id directly. So `authorUserId` is the correct
-        // private target across platforms.
-        await binder.handleUnlinkedMessage({
-          authorUserId: senderId,
-          authorUserName: message.author.userName,
-          chatId: senderId,
-          message,
-        });
-      } catch (error) {
-        log('onNewMention: handler error: %O', error);
-      }
+      await handle(thread, message, 'handleMention');
     });
 
     // Native slash commands — wired only for platforms that opt in by
@@ -462,7 +540,7 @@ export class MessengerRouter {
     if (binder.replyPrivately) {
       const slashPaths = this.commands.map((cmd) => `/${cmd.name}`);
       bot.onSlashCommand(slashPaths, async (event) => {
-        await this.handleSlashCommand({ binder, client, creds, event, serverDB });
+        await this.handleSlashCommand({ binder, bot, client, creds, event, serverDB });
       });
     }
 
@@ -502,20 +580,34 @@ export class MessengerRouter {
       {
         description: 'Bind your account to LobeHub',
         handler: async (ctx) => {
-          // For slash invocations the slash may have come from a public
-          // channel — route the link button privately to the user's DM so
-          // the one-shot link token isn't leaked. Slack accepts a user id
-          // as the `chatId` (`chat.postMessage` auto-opens the IM with
-          // `im:write` scope), so we pass `authorUserId`. Text invocations
-          // already arrive in a DM thread, so we use the inbound `chatId`.
-          const linkChatId = ctx.source === 'slash' ? ctx.authorUserId : ctx.chatId;
+          // Already-linked short-circuit: re-running `/start` while bound
+          // would issue a fresh verify-im token and, on completion,
+          // overwrite the user's `messenger_account_links` row via
+          // `confirmLink` → `upsertForPlatform`. That desyncs the cached
+          // chat-sdk thread state (topicId / agent runtime) from the new
+          // active agent and the conversation hangs at "typing…" with no
+          // reply. Treat `/start` as the unbound-only onboarding command.
+          if (ctx.link) {
+            await ctx.reply(
+              'Your account is already linked to LobeHub. Send /agents to switch the active agent, or /new to start a fresh conversation.',
+            );
+            return;
+          }
+          // The verify-im URL is one-shot and account-binding — never post
+          // it to a public channel. Anything outside a 1:1 DM (slash from a
+          // public channel, or `@LobeHub /start` typed inside a channel
+          // thread) routes the link button into the invoker's DM instead.
+          // Slack accepts a user id as the `chatId` and auto-opens the IM
+          // (requires `im:write`); Discord's binder treats the user id the
+          // same way; Telegram uses the user's chat id directly.
+          const linkChatId = ctx.isDM ? ctx.chatId : ctx.authorUserId;
           await ctx.binder.handleUnlinkedMessage({
             authorUserId: ctx.authorUserId,
             authorUserName: ctx.authorUserName,
             chatId: linkChatId,
             message: ctx.message,
           });
-          if (ctx.source === 'slash') {
+          if (!ctx.isDM) {
             await ctx.reply('Check your DM with LobeHub for the link button.');
           }
         },
@@ -616,12 +708,13 @@ export class MessengerRouter {
    */
   private async handleSlashCommand(params: {
     binder: MessengerPlatformBinder;
+    bot: Chat<any>;
     client: PlatformClient;
     creds: InstallationCredentials;
     event: SlashCommandEvent;
     serverDB: LobeChatDatabase;
   }): Promise<void> {
-    const { binder, client, creds, event, serverDB } = params;
+    const { binder, bot, client, creds, event, serverDB } = params;
     const senderId = event.user.userId;
     if (!senderId) {
       log('handleSlashCommand: missing user id, dropping');
@@ -657,6 +750,43 @@ export class MessengerRouter {
       creds.tenantId,
     );
 
+    // Slash command events have no chat-sdk Thread attached (slash isn't
+    // posted into any specific thread). Worse, chat-sdk's
+    // `handleSlashCommandEvent` constructs the ChannelImpl WITHOUT an
+    // `isDM` flag — it defaults to `false`, so we can't even tell
+    // whether the slash was fired from a DM by inspecting the channel.
+    //
+    // Resolve the user's DM thread on every slash invocation so commands
+    // like `/new` and `/stop` always have a target (the user's canonical
+    // bot conversation). `bot.openDM(userId)` is idempotent — Slack's
+    // `conversations.open` returns the existing IM when one already
+    // exists, so this doesn't create new conversations on each call. If
+    // resolution fails (rate limit, permission), `thread` stays undefined
+    // and handlers fall back to their "open your DM" branch.
+    let thread: any | undefined;
+    try {
+      thread = await bot.openDM(senderId);
+    } catch (error) {
+      log('handleSlashCommand: openDM(%s) failed: %O', senderId, error);
+    }
+
+    // chat-sdk doesn't propagate `isDM` on slash-event Channels (see the
+    // openDM block above). Fall back to a Slack channel-id prefix probe:
+    // raw Slack ids that start with `D` are 1:1 DMs (`G` / `MPDM` are
+    // group DMs, `C` is public). For other platforms (Discord today) the
+    // chat-sdk flag is reliable so we keep that path too.
+    const isDmChannel =
+      event.channel.isDM === true || (creds.platform === 'slack' && chatId.startsWith('D'));
+
+    // Discord slash commands arrive as deferred interactions (the
+    // `patchDiscordForwardedInteractions` patch ack's them with type 5
+    // before dispatch). The interaction token in `event.raw` is the only
+    // way handlers can complete that deferred state via the webhook
+    // follow-up endpoint — without it, Discord keeps spinning "Thinking..."
+    // and eventually flips to "did not respond". Other platforms have no
+    // analogous concept, so the field stays undefined.
+    const interaction = extractDiscordInteractionContext(creds.platform, event);
+
     try {
       await command.handler({
         args,
@@ -664,12 +794,18 @@ export class MessengerRouter {
         authorUserName: event.user.userName,
         binder,
         chatId,
+        interaction,
+        // `isDM` lets handlers like `/agents` keep the picker public in
+        // DMs (so it stays in history) and widen to an ephemeral when
+        // the slash was typed from a public channel.
+        isDM: isDmChannel,
         link,
         platform: creds.platform,
         reply,
         serverDB,
         source: 'slash',
         tenantId: creds.tenantId,
+        thread,
       });
     } catch (error) {
       log('handleSlashCommand: handler error for /%s: %O', cmdName, error);
@@ -725,6 +861,15 @@ export class MessengerRouter {
     if (binder.sendAgentPicker) {
       await binder.sendAgentPicker(chatId, {
         entries: this.toPickerEntries(userAgents, link.activeAgentId),
+        // Channel invocation → render ephemeral so only the invoker sees
+        // their personal agent list (otherwise `/agents` from a public
+        // channel would broadcast everyone's `LobeAI / Claude Code / …`
+        // grid). DMs stay non-ephemeral so the picker persists in history.
+        ephemeralTo: ctx.isDM ? undefined : ctx.authorUserId,
+        // Discord-only: forward the slash interaction so the binder can
+        // complete the deferred reply via the follow-up webhook. Without
+        // this, Discord keeps "Thinking..." until it times out.
+        interaction: ctx.interaction,
         text: 'Tap an agent to make it the active one:',
       });
       return;
@@ -858,6 +1003,7 @@ export class MessengerRouter {
     link: MessengerAccountLinkItem,
     agentId: string,
     platform: MessengerPlatform,
+    bridgeMethod: 'handleMention' | 'handleSubscribedMessage',
   ): Promise<void> {
     log(
       'dispatchToAgent: platform=%s, tenant=%s, sender=%s, agent=%s, user=%s',
@@ -874,20 +1020,33 @@ export class MessengerRouter {
     // Messenger account-link routing already binds platform sender →
     // LobeHub user; the dispatch only fires for the linked sender. So
     // `isOwner` is true iff the inbound message's `author.userId` matches
-    // the linked `platformUserId`. Falls back to false when either is
-    // missing (fail-closed — never default device access to "trusted").
-    const senderExternalUserId = message.author?.userId ?? '';
-    const isOwner = !!link.platformUserId && senderExternalUserId === link.platformUserId;
-
-    await bridge.handleMention(thread, message, {
+    // the linked `platformUserId`. `buildBotContext` enforces the
+    // fail-closed default (never trust when either side is missing).
+    //
+    // `bridgeMethod` is chosen by the caller per entry point, mirroring
+    // BotMessageRouter:
+    // - `handleMention`           — first-touch DMs and channel @mentions;
+    //                               opens a fresh topic and writes its id
+    //                               to chat-sdk thread state.
+    // - `handleSubscribedMessage` — DM follow-ups (after `thread.subscribe()`
+    //                               in `onDirectMessage`); reads the cached
+    //                               topicId and continues in the same topic.
+    //                               Falls back to `handleMention` internally
+    //                               if no topicId is cached (defensive).
+    const bridgeOpts = {
       agentId,
       botContext: {
-        // Per-install applicationId so the agent runtime can distinguish
-        // workspaces in its own bookkeeping (logs, traces, dedupe).
-        applicationId: link.tenantId
-          ? `messenger-${platform}-${link.tenantId}`
-          : `messenger-${platform}`,
-        isOwner,
+        ...buildBotContext({
+          // Per-install applicationId so the agent runtime can distinguish
+          // workspaces in its own bookkeeping (logs, traces, dedupe).
+          applicationId: link.tenantId
+            ? `messenger-${platform}-${link.tenantId}`
+            : `messenger-${platform}`,
+          authorUserId: message.author?.userId,
+          operatorUserId: link.platformUserId,
+          platform,
+          platformThreadId: thread.id,
+        }),
         // Explicit, deterministic marker that this run originated from the
         // shared Messenger bot. `BotCallbackService` uses the presence of this
         // field to resolve credentials via the messenger install store instead
@@ -896,12 +1055,11 @@ export class MessengerRouter {
         messengerInstallationKey: link.tenantId
           ? `${platform}:${link.tenantId}`
           : `${platform}:singleton`,
-        platform,
-        platformThreadId: thread.id,
-        senderExternalUserId,
       },
       client,
-    });
+    };
+
+    await bridge[bridgeMethod](thread, message, bridgeOpts);
   }
 }
 
