@@ -1,14 +1,7 @@
-import { toNextJsHandler } from 'better-auth/next-js';
-import { type NextRequest } from 'next/server';
+import { betterAuthAPIHandler } from '@/server/api-runtime/betterAuth';
+import { createNextAPIRouteHandler } from '@/server/api-runtime/next';
 
-import { auth } from '@/auth';
+const handler = createNextAPIRouteHandler('api-auth-all', betterAuthAPIHandler);
 
-const handler = toNextJsHandler(auth);
-
-export const GET = async (req: NextRequest) => {
-  return handler.GET(req);
-};
-
-export const POST = async (req: NextRequest) => {
-  return handler.POST(req);
-};
+export const GET = handler;
+export const POST = handler;
