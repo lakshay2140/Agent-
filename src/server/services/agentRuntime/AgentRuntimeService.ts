@@ -8,7 +8,12 @@ import { AgentRuntime, findInMessages, GeneralChatAgent } from '@lobechat/agent-
 import type { ISnapshotStore } from '@lobechat/agent-tracing';
 import { dynamicInterventionAudits } from '@lobechat/builtin-tools/dynamicInterventionAudits';
 import { getModelPropertyWithFallback } from '@lobechat/model-runtime';
-import { AgentRuntimeErrorType, ChatErrorType, type ChatMessageError } from '@lobechat/types';
+import {
+  AgentRuntimeErrorType,
+  ChatErrorType,
+  type ChatMessageError,
+  type ExecSubAgentTaskParams,
+} from '@lobechat/types';
 import debug from 'debug';
 import urlJoin from 'url-join';
 
@@ -17,8 +22,10 @@ import { type LobeChatDatabase } from '@/database/type';
 import { appEnv } from '@/envs/app';
 import { type AgentRuntimeCoordinatorOptions } from '@/server/modules/AgentRuntime';
 import { AgentRuntimeCoordinator, createStreamEventManager } from '@/server/modules/AgentRuntime';
-import { type RuntimeExecutorContext } from '@/server/modules/AgentRuntime/RuntimeExecutors';
-import { createRuntimeExecutors } from '@/server/modules/AgentRuntime/RuntimeExecutors';
+import {
+  createRuntimeExecutors,
+  type RuntimeExecutorContext,
+} from '@/server/modules/AgentRuntime/RuntimeExecutors';
 import { type IStreamEventManager } from '@/server/modules/AgentRuntime/types';
 import { emitAgentSignalSourceEvent } from '@/server/services/agentSignal';
 import { toAgentSignalTraceEvents } from '@/server/services/agentSignal/observability/traceEvents';
@@ -117,6 +124,12 @@ export interface AgentRuntimeServiceOptions {
    */
   coordinatorOptions?: AgentRuntimeCoordinatorOptions;
   /**
+   * Callback to spawn a sub-agent task from within a running server-side agent.
+   * Injected by AiAgentService to wire up the exec_task / exec_tasks executors
+   * without creating a circular import between RuntimeExecutors and AiAgentService.
+   */
+  execSubAgentTask?: (params: ExecSubAgentTaskParams) => Promise<unknown>;
+  /**
    * Custom QueueService
    * Set to null to disable queue scheduling (for synchronous execution tests)
    */
@@ -155,6 +168,7 @@ export class AgentRuntimeService {
   private agentFactory?: (config: GeneralAgentConfig) => Agent;
   private completionLifecycle: CompletionLifecycle;
   private coordinator: AgentRuntimeCoordinator;
+  private execSubAgentTaskCallback?: (params: ExecSubAgentTaskParams) => Promise<unknown>;
   private humanIntervention: HumanInterventionHandler;
   private streamManager: IStreamEventManager;
   private queueService: QueueService | null;
@@ -185,10 +199,11 @@ export class AgentRuntimeService {
       options?.snapshotStore ?? this.createDefaultSnapshotStore(),
     );
     this.agentFactory = options?.agentFactory;
+    this.execSubAgentTaskCallback = options?.execSubAgentTask;
     this.serverDB = db;
     this.userId = userId;
     this.messageModel = new MessageModel(db, this.userId);
-    this.completionLifecycle = new CompletionLifecycle(db, userId, this.messageModel);
+    this.completionLifecycle = new CompletionLifecycle(db, userId);
     this.humanIntervention = new HumanInterventionHandler(db, this.messageModel);
 
     // Initialize ToolExecutionService with dependencies
@@ -277,10 +292,37 @@ export class AgentRuntimeService {
       userMemory,
       deviceSystemInfo,
       operationSkillSet,
+      parentOperationId,
       signal,
       userTimezone,
       initialStepCount = 0,
     } = params;
+
+    // Persist initial agent_operations row. CompletionLifecycle owns both
+    // ends of the persistence lifecycle (start row here, terminal update
+    // in dispatchHooks) and swallows DB errors so runtime startup is never
+    // blocked.
+    await this.completionLifecycle.recordStart({
+      agentId: appContext?.agentId ?? null,
+      appContext: {
+        defaultTaskAssigneeAgentId: appContext?.defaultTaskAssigneeAgentId,
+        documentId: appContext?.documentId,
+        groupId: appContext?.groupId,
+        scope: appContext?.scope,
+        sourceMessageId: appContext?.sourceMessageId,
+      },
+      chatGroupId: appContext?.groupId ?? null,
+      maxSteps,
+      model: modelRuntimeConfig?.model,
+      modelRuntimeConfig,
+      operationId,
+      parentOperationId: parentOperationId ?? null,
+      provider: modelRuntimeConfig?.provider,
+      taskId: appContext?.taskId ?? null,
+      threadId: appContext?.threadId ?? null,
+      topicId: appContext?.topicId ?? null,
+      trigger: appContext?.trigger,
+    });
 
     const operationToolSet = toolSet;
     let operationCreated = false;
@@ -924,8 +966,8 @@ export class AgentRuntimeService {
       // failed op is observable in the same place as a successful run.
       // Without this, propagated errors (e.g. markPersistFatal from
       // RuntimeExecutors) leave the partial as an orphan at
-      // `_partial/<op>.json` and the canonical
-      // `agent-traces/<agentId>/<topicId>/<op>.json` returns 404 — see
+      // `_partial/<op>.json.zst` and the canonical
+      // `agent-traces/<agentId>/<topicId>/<op>.json.zst` returns 404 — see
       // LOBE-8533.
       //
       // `failedStep` synthesizes a step record for the failure because the
@@ -1333,6 +1375,7 @@ export class AgentRuntimeService {
       discordContext: metadata?.discordContext,
       userTimezone: metadata?.userTimezone,
       evalContext: metadata?.evalContext,
+      execSubAgentTask: this.execSubAgentTaskCallback,
       hookDispatcher,
       loadAgentState: this.coordinator.loadAgentState.bind(this.coordinator),
       messageModel: this.messageModel,

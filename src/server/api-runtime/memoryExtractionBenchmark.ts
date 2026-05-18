@@ -78,10 +78,7 @@ export const memoryExtractionBenchmarkLoCoMoWebhookAPIHandler = async (request: 
     const executor = await MemoryExtractionExecutor.create();
     const layers = normalizeLayers(parsed.layers);
 
-    const results: SessionExtractionResult[] = [];
-    const totalInsertedParts = 0;
-
-    await Promise.all(
+    const results: SessionExtractionResult[] = await Promise.all(
       parsed.sessions.map(async (session) => {
         const sessionSourceId = `${baseSourceId}_${session.sessionId}`;
 
@@ -168,6 +165,7 @@ export const memoryExtractionBenchmarkLoCoMoWebhookAPIHandler = async (request: 
         }
       }),
     );
+    const totalInsertedParts = results.reduce((total, result) => total + result.insertedParts, 0);
 
     return Response.json(
       {
