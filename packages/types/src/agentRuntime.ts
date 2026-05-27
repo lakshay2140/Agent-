@@ -3,12 +3,17 @@ export enum RequestTrigger {
   Api = 'api',
   Bot = 'bot',
   Chat = 'chat',
+  Cli = 'cli',
   Cron = 'cron',
   Eval = 'eval',
   FileEmbedding = 'file_embedding',
   Image = 'image',
   Memory = 'memory',
+  Notify = 'notify',
+  Onboarding = 'onboarding',
+  Openapi = 'openapi',
   SemanticSearch = 'semantic_search',
+  SignupEmailLLMReview = 'signup_email_llm_review',
   Topic = 'topic',
   Video = 'video',
   VisualAnalysis = 'visual_analysis',
@@ -24,6 +29,15 @@ export const AgentRuntimeErrorType = {
    * stops fail-fast instead of letting the next step hit another FK violation.
    */
   ConversationParentMissing: 'ConversationParentMissing',
+  /**
+   * The tools array (count or serialized size) exceeds the provider/model
+   * limit configured in the model registry (maxToolCount / maxToolPayloadBytes).
+   * The harness caught this before dispatching to upstream, so no API call was
+   * wasted. The error payload carries diagnostic fields (provider, model,
+   * toolCount, maxToolCount, etc.) that the UI can use to surface actionable
+   * advice (reduce MCP servers / switch model).
+   */
+  ExceededToolLimit: 'ExceededToolLimit',
   LocationNotSupportError: 'LocationNotSupportError',
   /**
    * No model provider is configured / enabled for the requested model. Surfaces
@@ -33,6 +47,18 @@ export const AgentRuntimeErrorType = {
   NoAvailableProvider: 'NoAvailableProvider',
 
   AccountDeactivated: 'AccountDeactivated',
+  /**
+   * Short-window rate limit (RPM / TPM / concurrency) hit on the provider side.
+   * Transient and retryable — distinct from `InsufficientQuota` which means
+   * the account-level balance is exhausted.
+   */
+  RateLimitExceeded: 'RateLimitExceeded',
+  /**
+   * @deprecated Use `RateLimitExceeded` instead. The legacy name conflated
+   * short-window rate limits with long-term quota exhaustion. Kept as an
+   * alias so older callers and stored data continue to resolve via
+   * `getErrorCodeSpec` / `isUserSideError`.
+   */
   QuotaLimitReached: 'QuotaLimitReached',
   InsufficientQuota: 'InsufficientQuota',
 
@@ -43,6 +69,24 @@ export const AgentRuntimeErrorType = {
 
   InvalidProviderAPIKey: 'InvalidProviderAPIKey',
   ProviderBizError: 'ProviderBizError',
+
+  // —— Added by unified error scheme (additive, all attribution-tagged in spec table) ——
+  /** Provider returned 503 / overloaded / "high demand" — transient, retryable. */
+  ProviderServiceUnavailable: 'ProviderServiceUnavailable',
+  /** Network timeout / connection drop talking to the provider. */
+  ProviderNetworkError: 'ProviderNetworkError',
+  /** Proxy/router has no channel for the requested model (key pool exhausted, no upstream). */
+  NoAvailableChannel: 'NoAvailableChannel',
+  /** Upstream content-moderation / safety filter rejected the input or output. */
+  ContentModeration: 'ContentModeration',
+  /** Model lacks the requested capability (VLM / tool calling / prefill). */
+  CapabilityNotSupported: 'CapabilityNotSupported',
+  /** Provider rejected the request as malformed (bad JSON, schema validation, etc.). */
+  InvalidRequestFormat: 'InvalidRequestFormat',
+  /** User-side misconfiguration (wrong base URL, missing env var, virtual-key allowlist, etc.). */
+  UserConfigError: 'UserConfigError',
+  /** Gateway watchdog killed an idle agent operation — harness-side. */
+  OperationInactivityTimeout: 'OperationInactivityTimeout',
 
   InvalidOllamaArgs: 'InvalidOllamaArgs',
   OllamaBizError: 'OllamaBizError',

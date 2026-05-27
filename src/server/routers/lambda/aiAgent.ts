@@ -1,14 +1,20 @@
 import { type AgentStreamEvent } from '@lobechat/agent-gateway-client';
-import { type AgentRuntimeContext } from '@lobechat/agent-runtime';
 import { parse } from '@lobechat/conversation-flow';
 import { type TaskCurrentActivity, type TaskStatusResult } from '@lobechat/types';
-import { ThreadStatus, ThreadType, UserInterventionConfigSchema } from '@lobechat/types';
+import {
+  RequestTrigger,
+  ThreadStatus,
+  ThreadType,
+  UserInterventionConfigSchema,
+} from '@lobechat/types';
 import { TRPCError } from '@trpc/server';
 import debug from 'debug';
 import pMap from 'p-map';
 import { z } from 'zod';
 
 import { MessageModel } from '@/database/models/message';
+import { TaskModel } from '@/database/models/task';
+import { TaskTopicModel } from '@/database/models/taskTopic';
 import { ThreadModel } from '@/database/models/thread';
 import { TopicModel } from '@/database/models/topic';
 import { authedProcedure, heteroAuthedProcedure, router } from '@/libs/trpc/lambda';
@@ -17,7 +23,7 @@ import { AgentRuntimeService } from '@/server/services/agentRuntime';
 import { AiAgentService } from '@/server/services/aiAgent';
 import { AiChatService } from '@/server/services/aiChat';
 import { HeterogeneousAgentService } from '@/server/services/heterogeneousAgent';
-import { nanoid } from '@/utils/uuid';
+import { TaskLifecycleService } from '@/server/services/taskLifecycle';
 
 const log = debug('lobe-server:ai-agent-router');
 
@@ -68,23 +74,6 @@ const formatTaskError = (error: unknown): Record<string, unknown> | undefined =>
 
   return message ? { ...taskError, message } : taskError;
 };
-
-// Zod schemas for agent operation
-const CreateAgentOperationSchema = z.object({
-  agentConfig: z.record(z.any()).optional().default({}),
-  agentId: z.string().optional(),
-  autoStart: z.boolean().optional().default(true),
-  messages: z.array(z.any()).optional().default([]),
-  modelRuntimeConfig: z.object({
-    model: z.string(),
-    provider: z.string(),
-  }),
-  threadId: z.string().optional().nullable(),
-  toolManifestMap: z.record(z.string(), z.any()).default({}),
-  tools: z.array(z.any()).optional(),
-  topicId: z.string().optional().nullable(),
-  userId: z.string().optional(),
-});
 
 const GetOperationStatusSchema = z.object({
   historyLimit: z.number().optional().default(10),
@@ -157,12 +146,6 @@ const ExecAgentSchema = z
       .optional(),
     /** Whether to auto-start execution after creating operation */
     autoStart: z.boolean().optional().default(true),
-    /**
-     * Runtime of the client initiating this request.
-     * 'desktop' enables `executor: 'client'` tools (local-system, stdio MCP)
-     * to be dispatched over the Agent Gateway WS.
-     */
-    clientRuntime: z.enum(['desktop', 'web']).optional(),
     /** Explicit device ID to bind to the topic and activate for this run */
     deviceId: z.string().optional(),
     /** Optional existing message IDs to include in context */
@@ -171,6 +154,20 @@ const ExecAgentSchema = z
     fileIds: z.array(z.string()).optional(),
     /** Parent message ID for regeneration/continue (skip user message creation, branch from this message) */
     parentMessageId: z.string().optional(),
+    /**
+     * Project-level skills discovered on the device filesystem
+     * (`.agents/skills` / `.claude/skills`) by the client at request time.
+     * Surfaced in `<available_skills>` and loaded on demand via readFile.
+     */
+    projectSkills: z
+      .array(
+        z.object({
+          description: z.string().optional(),
+          name: z.string(),
+          path: z.string(),
+        }),
+      )
+      .optional(),
     /** The user input/prompt */
     prompt: z.string(),
     /**
@@ -193,6 +190,13 @@ const ExecAgentSchema = z
       .optional(),
     /** The agent slug to run (either agentId or slug is required) */
     slug: z.string().optional(),
+    /**
+     * What initiated this operation, persisted to `agent_operations.trigger`.
+     * Defaults to `'chat'` when omitted — first-party SPA / desktop user
+     * messages are the dominant caller. Pass a more specific value (`'cli'`,
+     * `'openapi'`, `'eval'`, …) to override.
+     */
+    trigger: z.string().optional(),
     /**
      * User intervention configuration for tool approvals.
      * Pass `{ approvalMode: 'headless' }` from headless clients (CLI, cron, bots)
@@ -329,6 +333,12 @@ const InterruptTaskSchema = z
     operationId: z.string().optional(),
     /** Thread ID */
     threadId: z.string().optional(),
+    /**
+     * Topic ID — required to cancel remote hetero tasks (openclaw / hermes).
+     * When provided and the topic's runningOperation has a deviceId, the server
+     * will dispatch a cancelHeteroTask tool call to kill the remote process.
+     */
+    topicId: z.string().optional(),
   })
   .refine((data) => data.threadId || data.operationId, {
     message: 'Either threadId or operationId must be provided',
@@ -357,8 +367,11 @@ const AgentStreamEventSchema = z.object({
     'tool_end',
     'tool_execute',
     'tool_result',
+    'agent_intervention_request',
+    'agent_intervention_response',
     'step_start',
     'step_complete',
+    'notify_update',
     'error',
   ]),
 });
@@ -366,10 +379,14 @@ const AgentStreamEventSchema = z.object({
 /**
  * Schema for `aiAgent.heteroIngest` — accepts a batch of producer-side
  * `AgentStreamEvent`s from `lh hetero exec`. `topicId` is required (operationId
- * → topic reverse-lookup is unreliable per LOBE-8516 design decision).
+ * → topic reverse-lookup is unreliable per design decision).
  */
 const HeteroIngestSchema = z.object({
   agentType: z.enum(['claude-code', 'codex']),
+  /** Initial assistant placeholder message id forwarded from the sandbox env var.
+   * When present, `loadOrCreateState` uses it directly and skips the DB read of
+   * topic.metadata.runningOperation, eliminating the replica-lag race condition. */
+  assistantMessageId: z.string().min(1).optional(),
   events: z.array(AgentStreamEventSchema).min(1),
   operationId: z.string().min(1),
   topicId: z.string().min(1),
@@ -607,93 +624,6 @@ export const aiAgentRouter = router({
       }
     }),
 
-  createOperation: aiAgentProcedure
-    .input(CreateAgentOperationSchema)
-    .mutation(async ({ input, ctx }) => {
-      const {
-        agentConfig = {},
-        agentId,
-        autoStart = true,
-        messages = [],
-        modelRuntimeConfig,
-        threadId,
-        topicId,
-        tools,
-        toolManifestMap,
-      } = input;
-      log('input: %O', input);
-
-      // Validate required parameters
-      if (!modelRuntimeConfig.model || !modelRuntimeConfig.provider) {
-        throw new TRPCError({
-          code: 'BAD_REQUEST',
-          message: 'modelRuntimeConfig.model and modelRuntimeConfig.provider are required',
-        });
-      }
-
-      // Generate runtime operation ID: agt_{timestamp}_{agentId}_{topicId}_{random}
-      const timestamp = Date.now();
-      const operationId = `agt_${timestamp}_${agentId || 'unknown'}_${topicId || 'none'}_${nanoid(8)}`;
-
-      log(`Creating operation ${operationId} for user ${ctx.userId}`);
-
-      // Create initial context
-      const initialContext: AgentRuntimeContext = {
-        payload: {},
-        phase: 'user_input' as const,
-        session: {
-          messageCount: messages.length,
-          sessionId: operationId,
-          status: 'idle' as const,
-          stepCount: 0,
-        },
-      };
-
-      // Create operation using AgentRuntimeService
-      const result = await ctx.agentRuntimeService.createOperation({
-        agentConfig,
-        appContext: {
-          agentId,
-          threadId,
-          topicId,
-        },
-        autoStart,
-        initialContext,
-        initialMessages: messages,
-        modelRuntimeConfig,
-        operationId,
-        toolSet: {
-          manifestMap: toolManifestMap,
-          tools,
-        },
-        userId: ctx.userId,
-      });
-
-      let firstStepResult;
-      if (result.autoStarted) {
-        firstStepResult = {
-          context: initialContext,
-          messageId: result.messageId,
-          scheduled: true,
-        };
-
-        log(
-          `Operation ${operationId} created and first step scheduled (messageId: ${result.messageId})`,
-        );
-      } else {
-        log(`Operation ${operationId} created without auto-start`);
-      }
-
-      return {
-        autoStart,
-        createdAt: new Date().toISOString(),
-        firstStep: firstStepResult,
-        operationId,
-        status: 'created',
-        success: true,
-      };
-    }),
-
   execAgent: aiAgentProcedure.input(ExecAgentSchema).mutation(async ({ input, ctx }) => {
     const {
       agentId,
@@ -701,12 +631,13 @@ export const aiAgentRouter = router({
       prompt,
       appContext,
       autoStart = true,
-      clientRuntime,
       deviceId,
       existingMessageIds = [],
       fileIds,
       parentMessageId,
+      projectSkills,
       resumeApproval,
+      trigger,
       userInterventionConfig,
     } = input;
 
@@ -717,17 +648,18 @@ export const aiAgentRouter = router({
         agentId,
         appContext,
         autoStart,
-        clientRuntime,
         deviceId,
         existingMessageIds,
         fileIds,
         parentMessageId,
+        projectSkills,
         prompt,
         // When parentMessageId is provided, this is a regeneration/continue or a
         // human-approval resume — either way, skip user message creation.
         resume: !!parentMessageId,
         resumeApproval,
         slug,
+        trigger: trigger ?? RequestTrigger.Chat,
         userInterventionConfig,
       });
     } catch (error: any) {
@@ -775,6 +707,7 @@ export const aiAgentRouter = router({
         deviceId,
         existingMessageIds = [],
         parentMessageId,
+        trigger,
       } = task;
 
       try {
@@ -789,6 +722,7 @@ export const aiAgentRouter = router({
           // When parentMessageId is provided, this is a regeneration/continue — skip user message creation
           resume: !!parentMessageId,
           slug,
+          trigger: trigger ?? RequestTrigger.Chat,
         });
 
         return {
@@ -1216,12 +1150,12 @@ export const aiAgentRouter = router({
    * It updates both operation status and Thread status to cancelled state.
    */
   interruptTask: aiAgentProcedure.input(InterruptTaskSchema).mutation(async ({ input, ctx }) => {
-    const { threadId, operationId } = input;
+    const { threadId, operationId, topicId } = input;
 
-    log('interruptTask: threadId=%s, operationId=%s', threadId, operationId);
+    log('interruptTask: threadId=%s, operationId=%s, topicId=%s', threadId, operationId, topicId);
 
     try {
-      return await ctx.aiAgentService.interruptTask({ operationId, threadId });
+      return await ctx.aiAgentService.interruptTask({ operationId, threadId, topicId });
     } catch (error: any) {
       if (error.message === 'Thread not found') {
         throw new TRPCError({ code: 'NOT_FOUND', message: 'Thread not found' });
@@ -1240,7 +1174,7 @@ export const aiAgentRouter = router({
    * unchanged. Phase 2a: pub/sub only — no DB persistence (phase 2b adds it).
    */
   heteroIngest: heteroAgentProcedure.input(HeteroIngestSchema).mutation(async ({ input, ctx }) => {
-    const { agentType, events, operationId, topicId } = input;
+    const { agentType, assistantMessageId, events, operationId, topicId } = input;
 
     log(
       'heteroIngest: topic=%s op=%s type=%s count=%d',
@@ -1256,6 +1190,7 @@ export const aiAgentRouter = router({
       // the shared `AgentStreamEvent` type or the service signature.
       await ctx.heterogeneousAgentService.heteroIngest({
         agentType,
+        assistantMessageId,
         events: events as AgentStreamEvent[],
         operationId,
         topicId,
@@ -1291,6 +1226,45 @@ export const aiAgentRouter = router({
         sessionId,
         topicId,
       });
+
+      // Trigger task lifecycle transition — mirrors the onComplete hook that the
+      // normal LLM execAgent path dispatches after AgentRuntimeService finishes.
+      // The hetero path spawns the sandbox fire-and-forget and returns early, so
+      // the hook is never registered or dispatched; we must call onTopicComplete
+      // explicitly here when the CLI signals process exit.
+      //
+      // Guard: heteroFinish can be called more than once for the same operation
+      // (signal path sends cancelled, normal exit sends the real result, and
+      // transient transport failures can replay). onTopicComplete is NOT
+      // idempotent (reason='error' creates briefs), so skip the call when the
+      // topic is already in a terminal state.
+      const TERMINAL_TOPIC_STATUSES = new Set(['canceled', 'completed', 'failed', 'timeout']);
+      try {
+        const taskTopicModel = new TaskTopicModel(ctx.serverDB, ctx.userId);
+        const taskTopic = await taskTopicModel.findByTopicId(topicId);
+        if (taskTopic && !TERMINAL_TOPIC_STATUSES.has(taskTopic.status)) {
+          const taskModel = new TaskModel(ctx.serverDB, ctx.userId);
+          const task = await taskModel.findById(taskTopic.taskId);
+          if (task) {
+            const reason =
+              result === 'success' ? 'done' : result === 'cancelled' ? 'interrupted' : 'error';
+            const taskLifecycle = new TaskLifecycleService(ctx.serverDB, ctx.userId);
+            await taskLifecycle.onTopicComplete({
+              errorMessage: error?.message,
+              operationId,
+              reason,
+              taskId: task.id,
+              taskIdentifier: task.identifier,
+              topicId,
+            });
+          }
+        }
+      } catch (lifecycleErr: any) {
+        // Non-fatal: log but do not fail the heteroFinish ack. The CLI has
+        // already finished; failing here would cause it to retry unnecessarily.
+        log('heteroFinish: task lifecycle update failed (non-fatal): %s', lifecycleErr?.message);
+      }
+
       return { ack: true as const };
     } catch (err: any) {
       log('heteroFinish failed: %s', err?.message);
