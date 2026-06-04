@@ -46,7 +46,7 @@ export class PluginTypesActionImpl {
     stepContext?: RuntimeStepContext,
   ): Promise<any> => {
     // Check if this is a Klavis tool by source field
-    if (payload.source === 'klavis') {
+    if (payload.source === 'composio') {
       return await this.#get().invokeKlavisTypePlugin(id, payload);
     }
 

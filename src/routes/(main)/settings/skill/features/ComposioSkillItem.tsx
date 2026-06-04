@@ -1,6 +1,6 @@
 'use client';
 
-import { type KlavisServerType } from '@lobechat/const';
+import { type ComposioAppType } from '@lobechat/const';
 import { Avatar, Button as LobeButton, DropdownMenu, Flexbox, Icon } from '@lobehub/ui';
 import { confirmModal } from '@lobehub/ui/base-ui';
 import { Button } from 'antd';
@@ -12,8 +12,8 @@ import { useTranslation } from 'react-i18next';
 import SkillSourceTag from '@/components/SkillSourceTag';
 import { createKlavisSkillDetailModal } from '@/features/SkillStore/SkillDetail';
 import { useToolStore } from '@/store/tool';
-import { type KlavisServer } from '@/store/tool/slices/klavisStore';
-import { KlavisServerStatus } from '@/store/tool/slices/klavisStore';
+import { type ComposioServer } from '@/store/tool/slices/composioStore';
+import { ComposioServerStatus } from '@/store/tool/slices/composioStore';
 import { useUserStore } from '@/store/user';
 import { userProfileSelectors } from '@/store/user/selectors';
 
@@ -22,12 +22,12 @@ import { styles } from './style';
 const POLL_INTERVAL_MS = 1000;
 const POLL_TIMEOUT_MS = 15_000;
 
-interface KlavisSkillItemProps {
-  server?: KlavisServer;
-  serverType: KlavisServerType;
+interface ComposioSkillItemProps {
+  server?: ComposioServer;
+  serverType: ComposioAppType;
 }
 
-const KlavisSkillItem = memo<KlavisSkillItemProps>(({ serverType, server }) => {
+const ComposioSkillItem = memo<ComposioSkillItemProps>(({ serverType, server }) => {
   const { t } = useTranslation('setting');
   const [isConnecting, setIsConnecting] = useState(false);
   const [isWaitingAuth, setIsWaitingAuth] = useState(false);
@@ -38,9 +38,9 @@ const KlavisSkillItem = memo<KlavisSkillItemProps>(({ serverType, server }) => {
   const pollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const userId = useUserStore(userProfileSelectors.userId);
-  const createKlavisServer = useToolStore((s) => s.createKlavisServer);
-  const refreshKlavisServerTools = useToolStore((s) => s.refreshKlavisServerTools);
-  const removeKlavisServer = useToolStore((s) => s.removeKlavisServer);
+  const createComposioConnection = useToolStore((s) => s.createComposioConnection);
+  const refreshComposioConnectionStatus = useToolStore((s) => s.refreshComposioConnectionStatus);
+  const removeComposioConnection = useToolStore((s) => s.removeComposioConnection);
 
   const cleanup = useCallback(() => {
     if (windowCheckIntervalRef.current) {
@@ -66,7 +66,7 @@ const KlavisSkillItem = memo<KlavisSkillItemProps>(({ serverType, server }) => {
   }, [cleanup]);
 
   useEffect(() => {
-    if (server?.status === KlavisServerStatus.CONNECTED && isWaitingAuth) {
+    if (server?.status === ComposioServerStatus.ACTIVE && isWaitingAuth) {
       cleanup();
     }
   }, [server?.status, isWaitingAuth, cleanup]);
@@ -77,7 +77,7 @@ const KlavisSkillItem = memo<KlavisSkillItemProps>(({ serverType, server }) => {
 
       pollIntervalRef.current = setInterval(async () => {
         try {
-          await refreshKlavisServerTools(serverName);
+          await refreshComposioConnectionStatus(serverName);
         } catch (error) {
           console.info('[Klavis] Polling check (expected during auth):', error);
         }
@@ -91,7 +91,7 @@ const KlavisSkillItem = memo<KlavisSkillItemProps>(({ serverType, server }) => {
         setIsWaitingAuth(false);
       }, POLL_TIMEOUT_MS);
     },
-    [refreshKlavisServerTools],
+    [refreshComposioConnectionStatus],
   );
 
   const startWindowMonitor = useCallback(
@@ -117,11 +117,11 @@ const KlavisSkillItem = memo<KlavisSkillItemProps>(({ serverType, server }) => {
         }
       }, 500);
     },
-    [refreshKlavisServerTools, startFallbackPolling],
+    [refreshComposioConnectionStatus, startFallbackPolling],
   );
 
   const openOAuthWindow = useCallback(
-    (oauthUrl: string, serverName: string) => {
+    (redirectUrl: string, serverName: string) => {
       cleanup();
       setIsWaitingAuth(true);
 
@@ -142,17 +142,17 @@ const KlavisSkillItem = memo<KlavisSkillItemProps>(({ serverType, server }) => {
 
     setIsConnecting(true);
     try {
-      const newServer = await createKlavisServer({
+      const newServer = await createComposioConnection({
         identifier: serverType.identifier,
         serverName: serverType.serverName,
         userId,
       });
 
       if (newServer) {
-        if (newServer.isAuthenticated) {
-          await refreshKlavisServerTools(newServer.identifier);
-        } else if (newServer.oauthUrl) {
-          openOAuthWindow(newServer.oauthUrl, newServer.identifier);
+        if (newServer.status === 'ACTIVE') {
+          await refreshComposioConnectionStatus(newServer.identifier);
+        } else if (newServer.redirectUrl) {
+          openOAuthWindow(newServer.redirectUrl, newServer.identifier);
         }
       }
     } catch (error) {
@@ -170,7 +170,7 @@ const KlavisSkillItem = memo<KlavisSkillItemProps>(({ serverType, server }) => {
       okButtonProps: { danger: true },
       okText: t('tools.lobehubSkill.disconnect'),
       onOk: async () => {
-        await removeKlavisServer(server.identifier);
+        await removeComposioConnection(server.identifier);
       },
       title: t('tools.lobehubSkill.disconnectConfirm.title', { name: serverType.label }),
     });
@@ -194,13 +194,13 @@ const KlavisSkillItem = memo<KlavisSkillItemProps>(({ serverType, server }) => {
     }
 
     switch (server.status) {
-      case KlavisServerStatus.CONNECTED: {
+      case ComposioServerStatus.ACTIVE: {
         return <span className={styles.connected}>{t('tools.klavis.connected')}</span>;
       }
-      case KlavisServerStatus.PENDING_AUTH: {
+      case ComposioServerStatus.PENDING_AUTH: {
         return <span className={styles.pending}>{t('tools.klavis.authRequired')}</span>;
       }
-      case KlavisServerStatus.ERROR: {
+      case ComposioServerStatus.ERROR: {
         return <span className={styles.error}>{t('tools.klavis.error')}</span>;
       }
       default: {
@@ -230,14 +230,14 @@ const KlavisSkillItem = memo<KlavisSkillItemProps>(({ serverType, server }) => {
       );
     }
 
-    if (server.status === KlavisServerStatus.PENDING_AUTH) {
+    if (server.status === ComposioServerStatus.PENDING_AUTH) {
       return (
         <Button
           icon={<Icon icon={SquareArrowOutUpRight} />}
           type="default"
           onClick={() => {
-            if (server.oauthUrl) {
-              openOAuthWindow(server.oauthUrl, server.identifier);
+            if (server.redirectUrl) {
+              openOAuthWindow(server.redirectUrl, server.identifier);
             }
           }}
         >
@@ -246,7 +246,7 @@ const KlavisSkillItem = memo<KlavisSkillItemProps>(({ serverType, server }) => {
       );
     }
 
-    if (server.status === KlavisServerStatus.CONNECTED) {
+    if (server.status === ComposioServerStatus.ACTIVE) {
       return (
         <DropdownMenu
           placement="bottomRight"
@@ -268,7 +268,7 @@ const KlavisSkillItem = memo<KlavisSkillItemProps>(({ serverType, server }) => {
     return null;
   };
 
-  const isConnected = server?.status === KlavisServerStatus.CONNECTED;
+  const isConnected = server?.status === ComposioServerStatus.ACTIVE;
 
   return (
     <Flexbox
@@ -313,6 +313,6 @@ const KlavisSkillItem = memo<KlavisSkillItemProps>(({ serverType, server }) => {
   );
 });
 
-KlavisSkillItem.displayName = 'KlavisSkillItem';
+ComposioSkillItem.displayName = 'ComposioSkillItem';
 
-export default KlavisSkillItem;
+export default ComposioSkillItem;
