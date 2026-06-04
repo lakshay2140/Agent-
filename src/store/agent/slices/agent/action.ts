@@ -12,6 +12,7 @@ import { mutate, useClientDataSWRWithSync } from '@/libs/swr';
 import type { CreateAgentParams, CreateAgentResult } from '@/services/agent';
 import { agentService } from '@/services/agent';
 import {
+  type AgentDocumentListItem,
   agentDocumentService,
   agentDocumentSWRKeys,
   resolveAgentDocumentsContext,
@@ -321,17 +322,11 @@ export class AgentSliceActionImpl {
     );
   };
 
-  useFetchAgentDocuments = (agentId?: string | null): SWRResponse<AgentContextDocument[]> => {
-    return useClientDataSWRWithSync<AgentContextDocument[]>(
-      agentId ? agentDocumentSWRKeys.documents(agentId) : null,
-      async () =>
-        toAgentContextDocuments(await agentDocumentService.getDocuments({ agentId: agentId! })),
+  useFetchAgentDocuments = (agentId?: string | null): SWRResponse<AgentDocumentListItem[]> => {
+    return useClientDataSWRWithSync<AgentDocumentListItem[]>(
+      agentId ? agentDocumentSWRKeys.documentsList(agentId) : null,
+      async () => agentDocumentService.listDocuments({ agentId: agentId! }),
       {
-        onData: (data) => {
-          if (!agentId) return;
-
-          this.#syncAgentDocuments(agentId, data);
-        },
         revalidateOnFocus: false,
       },
     );
