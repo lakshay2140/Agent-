@@ -1,10 +1,10 @@
 'use client';
 
 import {
-  getKlavisServerByServerIdentifier,
+  COMPOSIO_APP_TYPES,
+  type ComposioAppType,
+  getComposioAppByIdentifier,
   getLobehubSkillProviderById,
-  KLAVIS_SERVER_TYPES,
-  type KlavisServerType,
   LOBEHUB_SKILL_PROVIDERS,
   type LobehubSkillProviderType,
   RECOMMENDED_SKILLS,
@@ -26,17 +26,17 @@ import { useToolStore } from '@/store/tool';
 import {
   agentSkillsSelectors,
   builtinToolSelectors,
-  klavisStoreSelectors,
+  composioStoreSelectors,
   lobehubSkillStoreSelectors,
   pluginSelectors,
 } from '@/store/tool/selectors';
-import { KlavisServerStatus } from '@/store/tool/slices/klavisStore';
+import { ComposioServerStatus } from '@/store/tool/slices/composioStore';
 import { LobehubSkillStatus } from '@/store/tool/slices/lobehubSkillStore/types';
 import { type LobeToolType } from '@/types/tool/tool';
 
 import AgentSkillItem from './AgentSkillItem';
 import BuiltinSkillItem from './BuiltinSkillItem';
-import KlavisSkillItem from './KlavisSkillItem';
+import ComposioSkillItem from './ComposioSkillItem';
 import LobehubSkillItem from './LobehubSkillItem';
 import McpSkillItem from './McpSkillItem';
 
@@ -61,9 +61,9 @@ const SkillList = memo(() => {
   const { t } = useTranslation('setting');
 
   const isLobehubSkillEnabled = useServerConfigStore(serverConfigSelectors.enableLobehubSkill);
-  const isKlavisEnabled = useServerConfigStore(serverConfigSelectors.enableKlavis);
+  const isKlavisEnabled = useServerConfigStore(serverConfigSelectors.enableComposio);
   const allLobehubSkillServers = useToolStore(lobehubSkillStoreSelectors.getServers, isEqual);
-  const allKlavisServers = useToolStore(klavisStoreSelectors.getServers, isEqual);
+  const allKlavisServers = useToolStore(composioStoreSelectors.getServers, isEqual);
   const installedPluginList = useToolStore(pluginSelectors.installedPluginMetaList, isEqual);
   const marketAgentSkills = useToolStore(agentSkillsSelectors.getMarketAgentSkills, isEqual);
   const userAgentSkills = useToolStore(agentSkillsSelectors.getUserAgentSkills, isEqual);
@@ -76,19 +76,19 @@ const SkillList = memo(() => {
 
   const [
     useFetchLobehubSkillConnections,
-    useFetchUserKlavisServers,
+    useFetchUserComposioConnections,
     useFetchAgentSkills,
     useFetchUninstalledBuiltinTools,
   ] = useToolStore((s) => [
     s.useFetchLobehubSkillConnections,
-    s.useFetchUserKlavisServers,
+    s.useFetchUserComposioConnections,
     s.useFetchAgentSkills,
     s.useFetchUninstalledBuiltinTools,
   ]);
 
   useFetchInstalledPlugins();
   useFetchLobehubSkillConnections(isLobehubSkillEnabled);
-  useFetchUserKlavisServers(isKlavisEnabled);
+  useFetchUserComposioConnections(isKlavisEnabled);
   useFetchAgentSkills(true);
   useFetchUninstalledBuiltinTools(true);
 
@@ -117,7 +117,7 @@ const SkillList = memo(() => {
       | { builtinAgentSkill: BuiltinSkill; type: 'builtinAgent' }
       | { builtinTool: LobeBuiltinTool; type: 'builtin' }
       | { provider: LobehubSkillProviderType; type: 'lobehub' }
-      | { serverType: KlavisServerType; type: 'klavis' };
+      | { serverType: ComposioAppType; type: 'composio' };
 
     let integrationItems: IntegrationItem[] = [];
 
@@ -145,10 +145,10 @@ const SkillList = memo(() => {
             integrationItems.push({ provider, type: 'lobehub' });
             addedLobehubIds.add(skill.id);
           }
-        } else if (skill.type === RecommendedSkillType.Klavis && isKlavisEnabled) {
-          const serverType = getKlavisServerByServerIdentifier(skill.id);
+        } else if (skill.type === RecommendedSkillType.Composio && isKlavisEnabled) {
+          const serverType = getComposioAppByIdentifier(skill.id);
           if (serverType) {
-            integrationItems.push({ serverType, type: 'klavis' });
+            integrationItems.push({ serverType, type: 'composio' });
             addedKlavisIds.add(skill.id);
           }
         }
@@ -184,12 +184,12 @@ const SkillList = memo(() => {
       if (isKlavisEnabled) {
         for (const server of allKlavisServers) {
           if (
-            server.status === KlavisServerStatus.CONNECTED &&
+            server.status === ComposioServerStatus.ACTIVE &&
             !addedKlavisIds.has(server.identifier)
           ) {
-            const serverType = getKlavisServerByServerIdentifier(server.identifier);
+            const serverType = getComposioAppByIdentifier(server.identifier);
             if (serverType) {
-              integrationItems.push({ serverType, type: 'klavis' });
+              integrationItems.push({ serverType, type: 'composio' });
             }
           }
         }
@@ -211,8 +211,8 @@ const SkillList = memo(() => {
 
       // Add klavis skills
       if (isKlavisEnabled) {
-        for (const serverType of KLAVIS_SERVER_TYPES) {
-          integrationItems.push({ serverType, type: 'klavis' });
+        for (const serverType of COMPOSIO_APP_TYPES) {
+          integrationItems.push({ serverType, type: 'composio' });
         }
       }
 
@@ -223,7 +223,7 @@ const SkillList = memo(() => {
         }
         return (
           getKlavisServerByIdentifier(item.serverType.identifier)?.status ===
-          KlavisServerStatus.CONNECTED
+          ComposioServerStatus.ACTIVE
         );
       });
     }
@@ -243,10 +243,10 @@ const SkillList = memo(() => {
             LobehubSkillStatus.CONNECTED
           );
         }
-        case 'klavis': {
+        case 'composio': {
           return (
             getKlavisServerByIdentifier(item.serverType.identifier)?.status ===
-            KlavisServerStatus.CONNECTED
+            ComposioServerStatus.ACTIVE
           );
         }
       }
@@ -327,7 +327,7 @@ const SkillList = memo(() => {
         );
       }
       return (
-        <KlavisSkillItem
+        <ComposioSkillItem
           key={item.serverType.identifier}
           server={getKlavisServerByIdentifier(item.serverType.identifier)}
           serverType={item.serverType}

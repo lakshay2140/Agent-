@@ -127,9 +127,9 @@ vi.mock('@/server/services/market', () => ({
   })),
 }));
 
-vi.mock('@/server/services/klavis', () => ({
-  KlavisService: vi.fn().mockImplementation(() => ({
-    getKlavisManifests: vi.fn().mockResolvedValue([]),
+vi.mock('@/server/services/composio', () => ({
+  ComposioService: vi.fn().mockImplementation(() => ({
+    getComposioManifests: vi.fn().mockResolvedValue([]),
   })),
 }));
 
@@ -220,7 +220,10 @@ describe('AiAgentService.execAgent - builtin agent runtime config', () => {
       slug: 'self-reflection',
       systemRole: '',
     });
-    mockGetBuiltinAgent.mockResolvedValueOnce({ id: 'agent-self-reflection', slug: 'self-reflection' });
+    mockGetBuiltinAgent.mockResolvedValueOnce({
+      id: 'agent-self-reflection',
+      slug: 'self-reflection',
+    });
 
     await service.execAgent({ prompt: 'reflect', slug: 'self-reflection' });
 

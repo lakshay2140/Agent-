@@ -48,7 +48,7 @@ export const klavisExecutor: RemoteToolExecutor = async (p, _context) => {
   const args = safeParseJSON(p.arguments) || {};
 
   // Call Klavis tool via store action
-  const result = await useToolStore.getState().callKlavisTool({
+  const result = await useToolStore.getState().callComposioTool({
     serverUrl: server.serverUrl,
     toolArgs: args,
     toolName: p.apiName,
