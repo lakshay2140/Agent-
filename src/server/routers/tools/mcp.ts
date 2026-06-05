@@ -6,8 +6,9 @@ import {
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
+import { wsCompatProcedure } from '@/business/server/trpc-middlewares/workspaceAuth';
 import { type ToolCallContent } from '@/libs/mcp';
-import { authedProcedure, router } from '@/libs/trpc/lambda';
+import { router } from '@/libs/trpc/lambda';
 import { serverDatabase, telemetry } from '@/libs/trpc/lambda/middleware';
 import { FileService } from '@/server/services/file';
 import { mcpService } from '@/server/services/mcp';
@@ -63,13 +64,13 @@ const metaSchema = z
   })
   .optional();
 
-const mcpProcedure = authedProcedure
+const mcpProcedure = wsCompatProcedure
   .use(serverDatabase)
   .use(telemetry)
   .use(async ({ ctx, next }) => {
     return next({
       ctx: {
-        fileService: new FileService(ctx.serverDB, ctx.userId),
+        fileService: new FileService(ctx.serverDB, ctx.userId, ctx.workspaceId ?? undefined),
       },
     });
   });
