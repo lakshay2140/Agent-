@@ -149,6 +149,8 @@ export class TopicModel {
 
   private ownership = () =>
     buildWorkspaceWhere({ userId: this.userId, workspaceId: this.workspaceId }, topics);
+  private messageOwnership = () =>
+    buildWorkspaceWhere({ userId: this.userId, workspaceId: this.workspaceId }, messages);
   // **************** Query *************** //
 
   query = async ({
@@ -451,7 +453,7 @@ export class TopicModel {
         .innerJoin(topics, eq(messages.topicId, topics.id))
         .where(
           and(
-            eq(messages.userId, this.userId),
+            this.messageOwnership(),
             sql`${messages.content} @@@ ${bm25Query}`,
             this.ownership(),
             this.matchContainer(containerId),
@@ -639,7 +641,7 @@ export class TopicModel {
               tx
                 .update(messages)
                 .set({ topicId: topic.id })
-                .where(and(eq(messages.userId, this.userId), inArray(messages.id, messageIds))),
+                .where(and(this.messageOwnership(), inArray(messages.id, messageIds))),
             { messageCount: messageIds.length },
           );
 
@@ -686,7 +688,7 @@ export class TopicModel {
             await tx
               .update(messages)
               .set({ topicId: topic.id })
-              .where(and(eq(messages.userId, this.userId), inArray(messages.id, messageIds)));
+              .where(and(this.messageOwnership(), inArray(messages.id, messageIds)));
           }
         }),
       );
@@ -726,7 +728,7 @@ export class TopicModel {
       const originalMessages = await tx
         .select()
         .from(messages)
-        .where(and(eq(messages.topicId, topicId), eq(messages.userId, this.userId)))
+        .where(and(eq(messages.topicId, topicId), this.messageOwnership()))
         .orderBy(messages.createdAt);
 
       // Find all messagePlugins for this topic

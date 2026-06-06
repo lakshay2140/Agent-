@@ -149,7 +149,7 @@ export const aiChatRouter = router({
         const context = await runTimedStage(
           timingContext,
           'lambda.aiChat.resolveContext',
-          () => resolveContext(input, ctx.serverDB, ctx.userId),
+          () => resolveContext(input, ctx.serverDB, ctx.userId, ctx.workspaceId ?? undefined),
           { hasAgentId: !!input.agentId },
         );
         if (!!context.sessionId) sessionId = context.sessionId;

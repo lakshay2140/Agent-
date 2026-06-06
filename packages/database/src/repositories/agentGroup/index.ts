@@ -89,6 +89,16 @@ export class AgentGroupRepository {
    */
   private groupOwnership = () =>
     buildWorkspaceWhere({ userId: this.userId, workspaceId: this.workspaceId }, chatGroups);
+  private agentOwnership = () =>
+    buildWorkspaceWhere({ userId: this.userId, workspaceId: this.workspaceId }, agents);
+  private topicOwnership = () =>
+    buildWorkspaceWhere({ userId: this.userId, workspaceId: this.workspaceId }, topics);
+  private threadOwnership = () =>
+    buildWorkspaceWhere({ userId: this.userId, workspaceId: this.workspaceId }, threads);
+  private messageOwnership = () =>
+    buildWorkspaceWhere({ userId: this.userId, workspaceId: this.workspaceId }, messages);
+  private messagePluginOwnership = () =>
+    buildWorkspaceWhere({ userId: this.userId, workspaceId: this.workspaceId }, messagePlugins);
 
   private buildCopiedAgent = (
     source: AgentItem | undefined,
@@ -161,7 +171,7 @@ export class AgentGroupRepository {
 
     const sourceTopics = await executor.query.topics.findMany({
       orderBy: (topic, { asc }) => [asc(topic.createdAt)],
-      where: and(eq(topics.userId, this.userId), eq(topics.groupId, sourceGroupId)),
+      where: and(this.topicOwnership(), eq(topics.groupId, sourceGroupId)),
     });
 
     if (sourceTopics.length === 0) return;
@@ -171,7 +181,7 @@ export class AgentGroupRepository {
 
     const sourceThreads = await executor.query.threads.findMany({
       orderBy: (thread, { asc }) => [asc(thread.createdAt)],
-      where: and(eq(threads.userId, this.userId), inArray(threads.topicId, sourceTopicIds)),
+      where: and(this.threadOwnership(), inArray(threads.topicId, sourceTopicIds)),
     });
 
     const threadIdMap = new Map(
@@ -180,7 +190,7 @@ export class AgentGroupRepository {
 
     const sourceMessages = await executor.query.messages.findMany({
       orderBy: (message, { asc }) => [asc(message.createdAt)],
-      where: and(eq(messages.userId, this.userId), inArray(messages.topicId, sourceTopicIds)),
+      where: and(this.messageOwnership(), inArray(messages.topicId, sourceTopicIds)),
     });
 
     const messageIdMap = new Map(
@@ -239,7 +249,7 @@ export class AgentGroupRepository {
 
     const sourceMessageIds = sourceMessages.map((message) => message.id);
     const sourcePlugins = await executor.query.messagePlugins.findMany({
-      where: inArray(messagePlugins.id, sourceMessageIds),
+      where: and(this.messagePluginOwnership(), inArray(messagePlugins.id, sourceMessageIds)),
     });
 
     const messageRows = sourceMessages.map((message) => {
@@ -479,7 +489,7 @@ export class AgentGroupRepository {
         virtual: agents.virtual,
       })
       .from(agents)
-      .where(and(eq(agents.userId, this.userId), inArray(agents.id, agentIds)));
+      .where(and(this.agentOwnership(), inArray(agents.id, agentIds)));
 
     const virtualAgents: RemoveAgentsCheckResult['virtualAgents'] = [];
     const nonVirtualAgentIds: string[] = [];
@@ -534,7 +544,7 @@ export class AgentGroupRepository {
     if (deleteVirtualAgents && virtualAgentIds.length > 0) {
       await this.db
         .delete(agents)
-        .where(and(eq(agents.userId, this.userId), inArray(agents.id, virtualAgentIds)));
+        .where(and(this.agentOwnership(), inArray(agents.id, virtualAgentIds)));
     }
 
     return {

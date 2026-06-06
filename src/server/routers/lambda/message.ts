@@ -53,7 +53,12 @@ export const messageRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const { id, fileIds, agentId, ...options } = input;
-      const resolved = await resolveContext({ agentId, ...options }, ctx.serverDB, ctx.userId);
+      const resolved = await resolveContext(
+        { agentId, ...options },
+        ctx.serverDB,
+        ctx.userId,
+        ctx.workspaceId ?? undefined,
+      );
 
       return ctx.messageService.addFilesToMessage(id, fileIds, resolved);
     }),
@@ -158,7 +163,12 @@ export const messageRouter = router({
       // If there's no agentId but has sessionId, resolve agentId from sessionId
       let agentId = input.agentId;
       if (!agentId && input.sessionId) {
-        agentId = (await resolveAgentIdFromSession(input.sessionId, ctx.serverDB, ctx.userId))!;
+        agentId = (await resolveAgentIdFromSession(
+          input.sessionId,
+          ctx.serverDB,
+          ctx.userId,
+          ctx.workspaceId ?? undefined,
+        ))!;
       }
 
       // Create message with the resolved agentId
@@ -267,7 +277,12 @@ export const messageRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const { id, agentId, ...options } = input;
-      const resolved = await resolveContext({ agentId, ...options }, ctx.serverDB, ctx.userId);
+      const resolved = await resolveContext(
+        { agentId, ...options },
+        ctx.serverDB,
+        ctx.userId,
+        ctx.workspaceId ?? undefined,
+      );
 
       return ctx.messageService.removeMessage(id, resolved);
     }),
@@ -290,7 +305,12 @@ export const messageRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const { ids, agentId, ...options } = input;
-      const resolved = await resolveContext({ agentId, ...options }, ctx.serverDB, ctx.userId);
+      const resolved = await resolveContext(
+        { agentId, ...options },
+        ctx.serverDB,
+        ctx.userId,
+        ctx.workspaceId ?? undefined,
+      );
 
       return ctx.messageService.removeMessages(ids, resolved);
     }),
@@ -306,7 +326,12 @@ export const messageRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const { agentId, ...options } = input;
-      const resolved = await resolveContext({ agentId, ...options }, ctx.serverDB, ctx.userId);
+      const resolved = await resolveContext(
+        { agentId, ...options },
+        ctx.serverDB,
+        ctx.userId,
+        ctx.workspaceId ?? undefined,
+      );
 
       return ctx.messageModel.deleteMessagesBySession(
         resolved.sessionId,
@@ -355,7 +380,13 @@ export const messageRouter = router({
       const resolved = await runTimedStage(
         timingContext,
         'lambda.message.update.resolveContext',
-        () => resolveContext({ agentId, ...options }, ctx.serverDB, ctx.userId),
+        () =>
+          resolveContext(
+            { agentId, ...options },
+            ctx.serverDB,
+            ctx.userId,
+            ctx.workspaceId ?? undefined,
+          ),
         { hasAgentId: !!agentId },
       );
 
@@ -413,7 +444,12 @@ export const messageRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const { id, value, agentId, ...options } = input;
-      const resolved = await resolveContext({ agentId, ...options }, ctx.serverDB, ctx.userId);
+      const resolved = await resolveContext(
+        { agentId, ...options },
+        ctx.serverDB,
+        ctx.userId,
+        ctx.workspaceId ?? undefined,
+      );
 
       return ctx.messageService.updateMessagePlugin(id, value, resolved);
     }),
@@ -423,7 +459,12 @@ export const messageRouter = router({
     .input(UpdateMessageRAGParamsSchema.extend(basicContextSchema.shape))
     .mutation(async ({ input, ctx }) => {
       const { id, value, agentId, ...options } = input;
-      const resolved = await resolveContext({ agentId, ...options }, ctx.serverDB, ctx.userId);
+      const resolved = await resolveContext(
+        { agentId, ...options },
+        ctx.serverDB,
+        ctx.userId,
+        ctx.workspaceId ?? undefined,
+      );
 
       return ctx.messageService.updateMessageRAG(id, value, resolved);
     }),
@@ -440,7 +481,12 @@ export const messageRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const { id, value, agentId, ...options } = input;
-      const resolved = await resolveContext({ agentId, ...options }, ctx.serverDB, ctx.userId);
+      const resolved = await resolveContext(
+        { agentId, ...options },
+        ctx.serverDB,
+        ctx.userId,
+        ctx.workspaceId ?? undefined,
+      );
 
       return ctx.messageService.updateMetadata(id, value, resolved);
     }),
@@ -457,7 +503,12 @@ export const messageRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const { id, value, agentId, ...options } = input;
-      const resolved = await resolveContext({ agentId, ...options }, ctx.serverDB, ctx.userId);
+      const resolved = await resolveContext(
+        { agentId, ...options },
+        ctx.serverDB,
+        ctx.userId,
+        ctx.workspaceId ?? undefined,
+      );
 
       return ctx.messageService.updatePluginError(id, value, resolved);
     }),
@@ -474,7 +525,12 @@ export const messageRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const { id, value, agentId, ...options } = input;
-      const resolved = await resolveContext({ agentId, ...options }, ctx.serverDB, ctx.userId);
+      const resolved = await resolveContext(
+        { agentId, ...options },
+        ctx.serverDB,
+        ctx.userId,
+        ctx.workspaceId ?? undefined,
+      );
 
       return ctx.messageService.updatePluginState(id, value, resolved);
     }),
@@ -513,7 +569,12 @@ export const messageRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const { toolCallId, value, agentId, ...options } = input;
-      const resolved = await resolveContext({ agentId, ...options }, ctx.serverDB, ctx.userId);
+      const resolved = await resolveContext(
+        { agentId, ...options },
+        ctx.serverDB,
+        ctx.userId,
+        ctx.workspaceId ?? undefined,
+      );
 
       return ctx.messageService.updateToolArguments(toolCallId, value, resolved);
     }),
@@ -539,7 +600,12 @@ export const messageRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const { id, value, agentId, ...options } = input;
-      const resolved = await resolveContext({ agentId, ...options }, ctx.serverDB, ctx.userId);
+      const resolved = await resolveContext(
+        { agentId, ...options },
+        ctx.serverDB,
+        ctx.userId,
+        ctx.workspaceId ?? undefined,
+      );
 
       return ctx.messageService.updateToolMessage(id, value, resolved);
     }),

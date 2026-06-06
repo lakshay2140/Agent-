@@ -1694,5 +1694,161 @@ describe('AgentGroupRepository', () => {
       expect(copiedPlugin?.toolCallId).not.toBe('toolu_old');
       expect(copiedPlugin?.workspaceId).toBe(targetWorkspaceId);
     });
+
+    it('removes workspace virtual agents created by another member', async () => {
+      const wsRepo = new AgentGroupRepository(serverDB, userId, workspaceId);
+
+      await serverDB.insert(chatGroups).values({
+        id: 'remove-cross-member-group',
+        title: 'Remove Cross Member Group',
+        userId,
+        workspaceId,
+      });
+      await serverDB.insert(agents).values({
+        id: 'remove-cross-member-virtual',
+        title: 'Virtual From Other Member',
+        userId: otherUserId,
+        virtual: true,
+        workspaceId,
+      });
+      await serverDB.insert(chatGroupsAgents).values({
+        agentId: 'remove-cross-member-virtual',
+        chatGroupId: 'remove-cross-member-group',
+        role: 'participant',
+        userId,
+        workspaceId,
+      });
+
+      const result = await wsRepo.removeAgentsFromGroup('remove-cross-member-group', [
+        'remove-cross-member-virtual',
+      ]);
+
+      expect(result).toEqual({
+        deletedVirtualAgentIds: ['remove-cross-member-virtual'],
+        removedFromGroup: 1,
+      });
+
+      const relation = await serverDB.query.chatGroupsAgents.findFirst({
+        where: (cga, { eq }) => eq(cga.agentId, 'remove-cross-member-virtual'),
+      });
+      expect(relation).toBeUndefined();
+
+      const deletedAgent = await serverDB.query.agents.findFirst({
+        where: (agent, { eq }) => eq(agent.id, 'remove-cross-member-virtual'),
+      });
+      expect(deletedAgent).toBeUndefined();
+    });
+
+    it('copies workspace group history created by another member', async () => {
+      const targetWorkspaceId = 'agent-group-copy-member-history-target-ws';
+      await serverDB.insert(workspaces).values({
+        id: targetWorkspaceId,
+        name: 'Copy Member History Target Workspace',
+        primaryOwnerId: userId,
+        slug: 'agent-group-copy-member-history-target-ws',
+      });
+
+      await serverDB.insert(chatGroups).values({
+        id: 'copy-member-history-group',
+        title: 'Copy Member History Group',
+        userId,
+        workspaceId,
+      });
+      await serverDB.insert(agents).values([
+        {
+          id: 'copy-member-history-supervisor',
+          title: 'Supervisor',
+          userId,
+          virtual: true,
+          workspaceId,
+        },
+        {
+          id: 'copy-member-history-agent',
+          title: 'Member Agent',
+          userId,
+          virtual: false,
+          workspaceId,
+        },
+      ]);
+      await serverDB.insert(chatGroupsAgents).values([
+        {
+          agentId: 'copy-member-history-supervisor',
+          chatGroupId: 'copy-member-history-group',
+          order: -1,
+          role: 'supervisor',
+          userId,
+          workspaceId,
+        },
+        {
+          agentId: 'copy-member-history-agent',
+          chatGroupId: 'copy-member-history-group',
+          order: 0,
+          role: 'participant',
+          userId,
+          workspaceId,
+        },
+      ]);
+      await serverDB.insert(topics).values({
+        groupId: 'copy-member-history-group',
+        id: 'copy-member-history-topic',
+        title: 'Topic From Other Member',
+        userId: otherUserId,
+        workspaceId,
+      });
+      await serverDB.insert(threads).values({
+        agentId: 'copy-member-history-agent',
+        groupId: 'copy-member-history-group',
+        id: 'copy-member-history-thread',
+        topicId: 'copy-member-history-topic',
+        type: 'standalone',
+        userId: otherUserId,
+        workspaceId,
+      });
+      await serverDB.insert(messages).values({
+        agentId: 'copy-member-history-agent',
+        content: 'created by another workspace member',
+        groupId: 'copy-member-history-group',
+        id: 'copy-member-history-message',
+        role: 'assistant',
+        threadId: 'copy-member-history-thread',
+        topicId: 'copy-member-history-topic',
+        userId: otherUserId,
+        workspaceId,
+      });
+
+      const wsRepo = new AgentGroupRepository(serverDB, userId, workspaceId);
+      const result = await wsRepo.copyToWorkspace(
+        'copy-member-history-group',
+        targetWorkspaceId,
+        userId,
+        { includeConversationHistory: true },
+      );
+
+      expect(result).not.toBeNull();
+
+      const copiedTopics = await serverDB.query.topics.findMany({
+        where: (topic, { eq }) => eq(topic.groupId, result!.groupId),
+      });
+      expect(copiedTopics).toHaveLength(1);
+      expect(copiedTopics[0]).toEqual(
+        expect.objectContaining({
+          title: 'Topic From Other Member',
+          userId,
+          workspaceId: targetWorkspaceId,
+        }),
+      );
+
+      const copiedMessages = await serverDB.query.messages.findMany({
+        where: (message, { eq }) => eq(message.groupId, result!.groupId),
+      });
+      expect(copiedMessages).toHaveLength(1);
+      expect(copiedMessages[0]).toEqual(
+        expect.objectContaining({
+          content: 'created by another workspace member',
+          userId,
+          workspaceId: targetWorkspaceId,
+        }),
+      );
+    });
   });
 });

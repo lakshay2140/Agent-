@@ -118,6 +118,7 @@ export const topicRouter = router({
             { agentId, sessionId: rest.sessionId },
             ctx.serverDB,
             ctx.userId,
+            ctx.workspaceId ?? undefined,
           );
           return { ...rest, sessionId: resolved.sessionId };
         }),
@@ -155,6 +156,7 @@ export const topicRouter = router({
         { agentId: input.agentId, sessionId: input.id },
         ctx.serverDB,
         ctx.userId,
+        ctx.workspaceId ?? undefined,
       );
 
       return ctx.topicModel.batchDeleteBySessionId(resolved.sessionId);
@@ -204,6 +206,7 @@ export const topicRouter = router({
         { agentId, sessionId: rest.sessionId },
         ctx.serverDB,
         ctx.userId,
+        ctx.workspaceId ?? undefined,
       );
 
       const data = await ctx.topicModel.create({ ...rest, sessionId: resolved.sessionId });
@@ -300,7 +303,12 @@ export const topicRouter = router({
       // If sessionId is provided but no agentId, need to reverse lookup agentId
       let effectiveAgentId = rest.agentId;
       if (!effectiveAgentId && sessionId) {
-        effectiveAgentId = await resolveAgentIdFromSession(sessionId, ctx.serverDB, ctx.userId);
+        effectiveAgentId = await resolveAgentIdFromSession(
+          sessionId,
+          ctx.serverDB,
+          ctx.userId,
+          ctx.workspaceId ?? undefined,
+        );
       }
 
       const result = await ctx.topicModel.query({
@@ -322,6 +330,7 @@ export const topicRouter = router({
           { agentId: effectiveAgentId },
           ctx.serverDB,
           ctx.userId,
+          ctx.workspaceId ?? undefined,
         );
 
         const migrationParams = isInbox
@@ -396,6 +405,7 @@ export const topicRouter = router({
         sessionIds,
         ctx.serverDB,
         ctx.userId,
+        ctx.workspaceId ?? undefined,
       );
 
       // Build agentId map: merge existing agentId with resolved ones
@@ -557,6 +567,7 @@ export const topicRouter = router({
         { agentId: input.agentId, sessionId: input.sessionId },
         ctx.serverDB,
         ctx.userId,
+        ctx.workspaceId ?? undefined,
       );
 
       return ctx.topicModel.queryByKeyword(input.keywords, resolved.sessionId);
@@ -617,7 +628,12 @@ export const topicRouter = router({
       // If agentId is provided, resolve to sessionId
       let resolvedSessionId = restValue.sessionId;
       if (agentId && !resolvedSessionId) {
-        const resolved = await resolveContext({ agentId }, ctx.serverDB, ctx.userId);
+        const resolved = await resolveContext(
+          { agentId },
+          ctx.serverDB,
+          ctx.userId,
+          ctx.workspaceId ?? undefined,
+        );
         resolvedSessionId = resolved.sessionId ?? undefined;
       }
 
