@@ -758,7 +758,7 @@ export class SearchRepo {
         knowledgeBaseFiles,
         and(
           eq(knowledgeBaseFiles.fileId, documents.fileId),
-          eq(knowledgeBaseFiles.userId, this.userId),
+          buildWorkspaceWhere(this.scope, knowledgeBaseFiles),
           inArray(knowledgeBaseFiles.knowledgeBaseId, knowledgeBaseIds),
         ),
       )

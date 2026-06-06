@@ -1715,7 +1715,11 @@ export const createRuntimeExecutors = (
       }
 
       const latestAssistantMessage = dbMessages.findLast((message) => message.role === 'assistant');
-      const messageService = new MessageService(ctx.serverDB, ctx.userId);
+      const messageService = new MessageService(
+        ctx.serverDB,
+        ctx.userId,
+        state.metadata?.workspaceId ?? ctx.workspaceId,
+      );
       const compressionResult = await messageService.createCompressionGroup(topicId, messageIds, {
         agentId: state.metadata?.agentId,
         threadId: state.metadata?.threadId,

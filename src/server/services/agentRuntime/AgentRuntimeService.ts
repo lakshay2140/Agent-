@@ -166,7 +166,11 @@ export class AgentRuntimeService {
   private messageServiceInstance?: MessageService;
   private get messageService(): MessageService {
     if (!this.messageServiceInstance) {
-      this.messageServiceInstance = new MessageService(this.serverDB, this.userId);
+      this.messageServiceInstance = new MessageService(
+        this.serverDB,
+        this.userId,
+        this.workspaceId,
+      );
     }
     return this.messageServiceInstance;
   }

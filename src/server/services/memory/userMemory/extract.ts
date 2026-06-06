@@ -1558,7 +1558,7 @@ export class MemoryExtractionExecutor {
           const userModel = new UserModel(db, job.userId);
           const [userState, aiProviderRuntimeState] = await Promise.all([
             userModel.getUserState(KeyVaultsGateKeeper.getUserKeyVaults),
-            this.getAiProviderRuntimeState(job.userId),
+            this.getAiProviderRuntimeState(job.userId, job.workspaceId),
           ]);
           const memoryServiceConfig = this.resolveUserMemoryServiceConfig(
             userState.settings?.systemAgent as Partial<UserServiceModelConfig> | undefined,
@@ -2348,9 +2348,12 @@ export class MemoryExtractionExecutor {
     };
   }
 
-  private async getAiProviderRuntimeState(userId: string): Promise<AiProviderRuntimeState> {
+  private async getAiProviderRuntimeState(
+    userId: string,
+    workspaceId?: string,
+  ): Promise<AiProviderRuntimeState> {
     const db = await this.db;
-    const aiInfraRepos = new AiInfraRepos(db, userId, this.aiProviderConfig);
+    const aiInfraRepos = new AiInfraRepos(db, userId, this.aiProviderConfig, workspaceId);
 
     return aiInfraRepos.getAiProviderRuntimeState(KeyVaultsGateKeeper.getUserKeyVaults);
   }
