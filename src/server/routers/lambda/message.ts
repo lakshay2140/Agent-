@@ -9,7 +9,10 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
 import { withScopedPermission } from '@/business/server/trpc-middlewares/rbacPermission';
-import { wsCompatProcedure } from '@/business/server/trpc-middlewares/workspaceAuth';
+import {
+  cloudWorkspaceAuth,
+  wsCompatProcedure,
+} from '@/business/server/trpc-middlewares/workspaceAuth';
 import { MessageModel } from '@/database/models/message';
 import { TopicShareModel } from '@/database/models/topicShare';
 import { CompressionRepository } from '@/database/repositories/compression';
@@ -192,6 +195,7 @@ export const messageRouter = router({
   }),
 
   getMessages: publicProcedure
+    .use(cloudWorkspaceAuth)
     .use(serverDatabase)
     .input(
       z.object({

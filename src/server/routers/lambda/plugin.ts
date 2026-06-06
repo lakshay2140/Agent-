@@ -4,8 +4,7 @@ import { z } from 'zod';
 import { withScopedPermission } from '@/business/server/trpc-middlewares/rbacPermission';
 import { wsCompatProcedure } from '@/business/server/trpc-middlewares/workspaceAuth';
 import { PluginModel } from '@/database/models/plugin';
-import { getServerDB } from '@/database/server';
-import { publicProcedure, router } from '@/libs/trpc/lambda';
+import { router } from '@/libs/trpc/lambda';
 import { serverDatabase } from '@/libs/trpc/lambda/middleware';
 
 const pluginProcedure = wsCompatProcedure.use(serverDatabase).use(async (opts) => {
@@ -70,12 +69,8 @@ export const pluginRouter = router({
       return data.identifier;
     }),
 
-  // TODO: In the future, this method also needs to use authedProcedure
-  getPlugins: publicProcedure.query(async ({ ctx }): Promise<LobeTool[]> => {
-    if (!ctx.userId) return [];
-
-    const serverDB = await getServerDB();
-    const pluginModel = new PluginModel(serverDB, ctx.userId, ctx.workspaceId ?? undefined);
+  getPlugins: wsCompatProcedure.use(serverDatabase).query(async ({ ctx }): Promise<LobeTool[]> => {
+    const pluginModel = new PluginModel(ctx.serverDB, ctx.userId, ctx.workspaceId ?? undefined);
 
     return pluginModel.query();
   }),
