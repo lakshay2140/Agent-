@@ -123,7 +123,12 @@ export class DataExporterRepos {
         conditions.push(inArray(tableObj[relation.field], sourceIds));
       }
 
-      // If table has userId field and is not the users table, add user filter
+      // If table has userId field and is not the users table, add user filter.
+      // workspace-audit: this branch only runs for non-relation tables; relation
+      // tables (which carry workspace_id) are already constrained by the FK
+      // `inArray(sourceIds)` above, where sourceIds come from base tables that ARE
+      // workspace-scoped (see queryBaseTables / buildWorkspaceWhere) — so relation
+      // rows are transitively workspace-scoped and need no userId/workspaceId filter here.
       if ('userId' in tableObj && table !== 'users' && !config.relations) {
         conditions.push(eq(tableObj.userId, this.userId));
       }

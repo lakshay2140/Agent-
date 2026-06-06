@@ -85,6 +85,9 @@ const userProcedure = authedProcedure.use(serverDatabase).use(async ({ ctx, next
   return next({
     ctx: {
       fileService: new FileService(ctx.serverDB, ctx.userId),
+      // workspace-audit: intentionally personal-scoped (no workspaceId). These models
+      // only feed `getUserState`'s user-lifetime onboarding gates (hasConversation /
+      // canEnablePWAGuide / canEnableTrace), which are per-user, not per-workspace.
       messageModel: new MessageModel(ctx.serverDB, ctx.userId),
       sessionModel: new SessionModel(ctx.serverDB, ctx.userId),
       userModel: new UserModel(ctx.serverDB, ctx.userId),

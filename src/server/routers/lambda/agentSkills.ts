@@ -86,6 +86,9 @@ const skillResourceProcedure = skillProcedure.use(async (opts) => {
 
   return opts.next({
     ctx: {
+      // workspace-audit: intentionally personal-scoped (no workspaceId). This service
+      // only reads skill resource files by content hash (global, deduplicated files),
+      // never runs a per-workspace row query, so workspace scoping is a no-op here.
       skillResourceService: new SkillResourceService(ctx.serverDB, ctx.userId),
     },
   });
