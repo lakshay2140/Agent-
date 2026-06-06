@@ -145,10 +145,11 @@ export const mcpRouter = router({
       // here at execution time so the MCP server is never actually called.
       const connectorId = input.params.name;
       if (connectorId && ctx.userId) {
-        const connectorModel = new ConnectorModel(ctx.serverDB, ctx.userId);
+        const wsId = ctx.workspaceId ?? undefined;
+        const connectorModel = new ConnectorModel(ctx.serverDB, ctx.userId, wsId);
         const [connector] = await connectorModel.queryByIdentifiers([connectorId]);
         if (connector) {
-          const connectorToolModel = new ConnectorToolModel(ctx.serverDB, ctx.userId);
+          const connectorToolModel = new ConnectorToolModel(ctx.serverDB, ctx.userId, wsId);
           const tools = await connectorToolModel.queryByConnector(connector.id);
           const tool = tools.find((t) => t.toolName === input.toolName);
           if (tool?.permission === ConnectorToolPermission.disabled) {

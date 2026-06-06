@@ -274,8 +274,8 @@ export class AiAgentService {
     this.agentModel = new AgentModel(db, userId, wsId);
     this.agentService = new AgentService(db, userId, wsId);
     this.messageModel = new MessageModel(db, userId, wsId);
-    this.connectorModel = new ConnectorModel(db, userId);
-    this.connectorToolModel = new ConnectorToolModel(db, userId);
+    this.connectorModel = new ConnectorModel(db, userId, wsId);
+    this.connectorToolModel = new ConnectorToolModel(db, userId, wsId);
     this.pluginModel = new PluginModel(db, userId, wsId);
     this.taskModel = new TaskModel(db, userId, wsId);
     this.threadModel = new ThreadModel(db, userId, wsId);
@@ -1257,7 +1257,7 @@ export class AiAgentService {
               : [];
 
           if (connectorEntries.length > 0) {
-            const toolModel = new ConnectorToolModel(this.db, this.userId);
+            const toolModel = new ConnectorToolModel(this.db, this.userId, this.workspaceId);
             const connectorToolsMap = new Map<string, Map<string, string>>();
             await Promise.all(
               connectorEntries.map(async (c) => {

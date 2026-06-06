@@ -1,6 +1,7 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
+import { wsCompatProcedure } from '@/business/server/trpc-middlewares/workspaceAuth';
 import { ConnectorModel } from '@/database/models/connector';
 import { ConnectorToolModel } from '@/database/models/connectorTool';
 import { PluginModel } from '@/database/models/plugin';
@@ -13,17 +14,18 @@ import {
 } from '@/database/schemas';
 import type { AuthConfig } from '@/libs/mcp';
 import { inferCrudType } from '@/libs/mcp/utils';
-import { authedProcedure, router } from '@/libs/trpc/lambda';
+import { router } from '@/libs/trpc/lambda';
 import { serverDatabase } from '@/libs/trpc/lambda/middleware';
 import { mcpService } from '@/server/services/mcp';
 
-const connectorProcedure = authedProcedure.use(serverDatabase).use(async (opts) => {
+const connectorProcedure = wsCompatProcedure.use(serverDatabase).use(async (opts) => {
   const { ctx } = opts;
+  const wsId = ctx.workspaceId ?? undefined;
   return opts.next({
     ctx: {
-      connectorModel: new ConnectorModel(ctx.serverDB, ctx.userId),
-      connectorToolModel: new ConnectorToolModel(ctx.serverDB, ctx.userId),
-      pluginModel: new PluginModel(ctx.serverDB, ctx.userId),
+      connectorModel: new ConnectorModel(ctx.serverDB, ctx.userId, wsId),
+      connectorToolModel: new ConnectorToolModel(ctx.serverDB, ctx.userId, wsId),
+      pluginModel: new PluginModel(ctx.serverDB, ctx.userId, wsId),
     },
   });
 });

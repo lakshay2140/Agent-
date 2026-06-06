@@ -8,6 +8,7 @@ import type {
 } from '../schemas';
 import { userConnectors } from '../schemas';
 import type { LobeChatDatabase } from '../type';
+import { buildWorkspacePayload, buildWorkspaceWhere } from '../utils/workspace';
 
 interface GateKeeper {
   decrypt: (ciphertext: string) => Promise<{ plaintext: string }>;
@@ -27,11 +28,16 @@ type UpdateConnectorParams = Partial<
 export class ConnectorModel {
   private userId: string;
   private db: LobeChatDatabase;
+  private workspaceId?: string;
 
-  constructor(db: LobeChatDatabase, userId: string) {
+  constructor(db: LobeChatDatabase, userId: string, workspaceId?: string) {
     this.db = db;
     this.userId = userId;
+    this.workspaceId = workspaceId;
   }
+
+  private ownership = () =>
+    buildWorkspaceWhere({ userId: this.userId, workspaceId: this.workspaceId }, userConnectors);
 
   create = async (
     params: CreateConnectorParams,
@@ -43,23 +49,23 @@ export class ConnectorModel {
 
     const [result] = await this.db
       .insert(userConnectors)
-      .values({ ...params, credentials, userId: this.userId })
+      .values(
+        buildWorkspacePayload(
+          { userId: this.userId, workspaceId: this.workspaceId },
+          { ...params, credentials },
+        ),
+      )
       .returning();
 
     return result;
   };
 
   delete = async (id: string): Promise<void> => {
-    await this.db
-      .delete(userConnectors)
-      .where(and(eq(userConnectors.id, id), eq(userConnectors.userId, this.userId)));
+    await this.db.delete(userConnectors).where(and(eq(userConnectors.id, id), this.ownership()));
   };
 
   query = async (gateKeeper?: GateKeeper): Promise<DecryptedConnector[]> => {
-    const rows = await this.db
-      .select()
-      .from(userConnectors)
-      .where(eq(userConnectors.userId, this.userId));
+    const rows = await this.db.select().from(userConnectors).where(this.ownership());
 
     return Promise.all(rows.map((r) => decryptRow(r, gateKeeper)));
   };
@@ -73,12 +79,7 @@ export class ConnectorModel {
     const rows = await this.db
       .select()
       .from(userConnectors)
-      .where(
-        and(
-          eq(userConnectors.userId, this.userId),
-          inArray(userConnectors.identifier, identifiers),
-        ),
-      );
+      .where(and(this.ownership(), inArray(userConnectors.identifier, identifiers)));
 
     return Promise.all(rows.map((r) => decryptRow(r, gateKeeper)));
   };
@@ -87,7 +88,7 @@ export class ConnectorModel {
     const [row] = await this.db
       .select()
       .from(userConnectors)
-      .where(and(eq(userConnectors.id, id), eq(userConnectors.userId, this.userId)))
+      .where(and(eq(userConnectors.id, id), this.ownership()))
       .limit(1);
 
     if (!row) return null;
@@ -113,14 +114,14 @@ export class ConnectorModel {
     await this.db
       .update(userConnectors)
       .set(set)
-      .where(and(eq(userConnectors.id, id), eq(userConnectors.userId, this.userId)));
+      .where(and(eq(userConnectors.id, id), this.ownership()));
   };
 
   updateStatus = async (id: string, status: ConnectorStatus): Promise<void> => {
     await this.db
       .update(userConnectors)
       .set({ status, updatedAt: new Date() })
-      .where(and(eq(userConnectors.id, id), eq(userConnectors.userId, this.userId)));
+      .where(and(eq(userConnectors.id, id), this.ownership()));
   };
 }
 
