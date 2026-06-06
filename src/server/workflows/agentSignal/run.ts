@@ -370,7 +370,7 @@ const enrichFeedbackSourceSerializedContext = async (
  */
 const normalizeWorkflowSourceEvent = async (
   sourceEvent: AgentSignalWorkflowRunPayload['sourceEvent'],
-  input: { db: Awaited<ReturnType<typeof getServerDB>>; userId: string },
+  input: { db: Awaited<ReturnType<typeof getServerDB>>; userId: string; workspaceId?: string },
 ): Promise<{
   hydration?: WorkflowHydrationDiagnostic;
   sourceEvent: AgentSignalWorkflowRunPayload['sourceEvent'];
@@ -519,6 +519,7 @@ export const runAgentSignalWorkflow = async (
                 const result = await normalizeWorkflowSourceEvent(payload.sourceEvent, {
                   db,
                   userId: payload.userId,
+                  workspaceId: payload.workspaceId,
                 });
                 if (result.hydration) {
                   hydrationDiagnostic = result.hydration;
@@ -567,6 +568,7 @@ export const runAgentSignalWorkflow = async (
                       db,
                       selfIterationEnabled,
                       userId: payload.userId,
+                      workspaceId: payload.workspaceId,
                     })
                   : undefined;
                 const selfReflection = isSelfReflectionSource(normalizedSourceEvent)
@@ -575,6 +577,7 @@ export const runAgentSignalWorkflow = async (
                       db,
                       selfIterationEnabled,
                       userId: payload.userId,
+                      workspaceId: payload.workspaceId,
                     })
                   : undefined;
                 const selfFeedbackIntent = isSelfFeedbackIntentSource(normalizedSourceEvent)
@@ -583,6 +586,7 @@ export const runAgentSignalWorkflow = async (
                       db,
                       selfIterationEnabled,
                       userId: payload.userId,
+                      workspaceId: payload.workspaceId,
                     })
                   : undefined;
                 const procedure = isToolOutcomeSource(normalizedSourceEvent)
@@ -591,6 +595,7 @@ export const runAgentSignalWorkflow = async (
                       db,
                       selfIterationEnabled,
                       userId: payload.userId,
+                      workspaceId: payload.workspaceId,
                     })
                   : undefined;
                 const executionResult = await context.run(
@@ -602,6 +607,7 @@ export const runAgentSignalWorkflow = async (
                         agentId: payload.agentId,
                         db,
                         userId: payload.userId,
+                        workspaceId: payload.workspaceId,
                       },
                       {
                         policyOptions: {

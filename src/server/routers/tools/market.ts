@@ -5,6 +5,7 @@ import debug from 'debug';
 import { sha256 } from 'js-sha256';
 import { z } from 'zod';
 
+import { wsCompatProcedure } from '@/business/server/trpc-middlewares/workspaceAuth';
 import { AgentSkillModel } from '@/database/models/agentSkill';
 import { FileModel } from '@/database/models/file';
 import { type ToolCallContent } from '@/libs/mcp';
@@ -31,7 +32,7 @@ import {
 const log = debug('lobe-server:tools:market');
 
 // ============================== Common Procedure ==============================
-const marketToolProcedure = authedProcedure
+const marketToolProcedure = wsCompatProcedure
   .use(serverDatabase)
   .use(telemetry)
   .use(marketUserInfo)
@@ -45,12 +46,13 @@ const marketToolProcedure = authedProcedure
           accessToken: ctx.marketAccessToken,
           userInfo: ctx.marketUserInfo,
         }),
-        fileService: new FileService(ctx.serverDB, ctx.userId),
+        fileService: new FileService(ctx.serverDB, ctx.userId, ctx.workspaceId ?? undefined),
         marketService: new MarketService({
           accessToken: ctx.marketAccessToken,
           userInfo: ctx.marketUserInfo,
         }),
         userModel,
+        workspaceId: ctx.workspaceId,
       },
     });
   });
@@ -146,7 +148,13 @@ const execInSandboxHandler = async ({
   input,
   ctx,
 }: {
-  ctx: { fileService: FileService; marketService: MarketService; serverDB: any; userId: string };
+  ctx: {
+    fileService: FileService;
+    marketService: MarketService;
+    serverDB: any;
+    userId: string;
+    workspaceId?: string | null;
+  };
   input: ExecInSandboxInput;
 }): Promise<CallToolResult> => {
   const { toolName, params, topicId } = input;
@@ -179,8 +187,9 @@ const execInSandboxHandler = async ({
 
     // For execScript tool, look up skill zipUrls from activatedSkills
     if (toolName === 'execScript' && enhancedParams.activatedSkills?.length) {
-      const agentSkillModel = new AgentSkillModel(ctx.serverDB, userId);
-      const fileModel = new FileModel(ctx.serverDB, userId);
+      const wsId = ctx.workspaceId ?? undefined;
+      const agentSkillModel = new AgentSkillModel(ctx.serverDB, userId, wsId);
+      const fileModel = new FileModel(ctx.serverDB, userId, wsId);
 
       // Resolve zipUrls for all activated skills
       const skillZipUrls: Record<string, string> = {};
