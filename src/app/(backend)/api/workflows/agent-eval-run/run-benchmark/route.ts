@@ -68,6 +68,7 @@ export const { POST } = serve<RunBenchmarkPayload>(
         runId,
         testCaseIds: allTestCaseIds,
         userId,
+        workspaceId: wsId,
       }),
     );
 

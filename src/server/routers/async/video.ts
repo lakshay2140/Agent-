@@ -138,7 +138,7 @@ export const videoRouter = router({
     } = input;
     const asyncTaskModel = new AsyncTaskModel(ctx.serverDB, ctx.userId, workspaceId);
     const generationModel = new GenerationModel(ctx.serverDB, ctx.userId, workspaceId);
-    const videoService = new VideoGenerationService(ctx.serverDB, ctx.userId);
+    const videoService = new VideoGenerationService(ctx.serverDB, ctx.userId, workspaceId);
 
     log('Starting async video polling: %O', {
       asyncTaskId,

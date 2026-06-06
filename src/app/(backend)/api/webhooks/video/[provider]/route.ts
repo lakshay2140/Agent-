@@ -186,7 +186,11 @@ export const POST = async (req: Request, { params }: { params: Promise<{ provide
     }
 
     // Handle success result: download video → process → upload S3 → create asset and file
-    const videoService = new VideoGenerationService(db, asyncTask.userId);
+    const videoService = new VideoGenerationService(
+      db,
+      asyncTask.userId,
+      asyncTask.workspaceId ?? undefined,
+    );
     const processResult = await videoService.processVideoForGeneration(result.videoUrl);
 
     const asset: VideoGenerationAsset = {

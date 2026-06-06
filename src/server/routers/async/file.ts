@@ -203,6 +203,7 @@ export const fileRouter = router({
       const chunkService = new ChunkService(ctx.serverDB, ctx.userId, workspaceId);
       const documentService = new DocumentService(ctx.serverDB, ctx.userId, workspaceId);
       const fileModel = new FileModel(ctx.serverDB, ctx.userId, workspaceId);
+      const fileService = new FileService(ctx.serverDB, ctx.userId, workspaceId);
       const file = await fileModel.findById(input.fileId);
       if (!file) {
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'File not found' });
@@ -227,7 +228,7 @@ export const fileRouter = router({
 
       let content: Uint8Array | undefined;
       try {
-        content = await ctx.fileService.getFileByteArray(file.url);
+        content = await fileService.getFileByteArray(file.url);
       } catch (e) {
         console.error(e);
         const errorCode = (e as any).Code;

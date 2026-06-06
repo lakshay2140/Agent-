@@ -243,7 +243,7 @@ export const runMemoryActionAgent = async (
   let threadId: string | undefined;
   if (input.topicId && input.sourceMessageId) {
     try {
-      const threadModel = new ThreadModel(options.db, options.userId);
+      const threadModel = new ThreadModel(options.db, options.userId, options.workspaceId);
       const thread = await threadModel.create({
         agentId: input.agentId,
         metadata: { operationId },

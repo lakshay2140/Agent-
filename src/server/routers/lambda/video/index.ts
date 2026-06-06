@@ -167,6 +167,7 @@ export const videoRouter = router({
         params,
         provider,
         userId,
+        workspaceId: wsId,
       });
       if (errorBatch) return errorBatch;
 

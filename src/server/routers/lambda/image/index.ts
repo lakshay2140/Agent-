@@ -174,6 +174,7 @@ export const imageRouter = router({
         model,
         provider,
         userId,
+        workspaceId: wsId,
       });
       if (chargeResult) {
         return chargeResult;

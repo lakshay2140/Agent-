@@ -41,7 +41,11 @@ const validateApiKeyUserId = async (apiKey: string): Promise<string | null> => {
     if (!apiKeyRecord.enabled) return null;
     if (isApiKeyExpired(apiKeyRecord.expiresAt)) return null;
 
-    const userApiKeyModel = new ApiKeyModel(db, apiKeyRecord.userId);
+    const userApiKeyModel = new ApiKeyModel(
+      db,
+      apiKeyRecord.userId,
+      apiKeyRecord.workspaceId ?? undefined,
+    );
     void userApiKeyModel.updateLastUsed(apiKeyRecord.id).catch((error) => {
       log('Failed to update API key last used timestamp: %O', error);
       console.error('Failed to update API key last used timestamp:', error);

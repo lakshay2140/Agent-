@@ -54,7 +54,7 @@ export async function processBackgroundVideoPolling(
 
   try {
     const asyncTaskModel = new AsyncTaskModel(db, userId, workspaceId);
-    const videoService = new VideoGenerationService(db, userId);
+    const videoService = new VideoGenerationService(db, userId, workspaceId);
     const generationModel = new GenerationModel(db, userId, workspaceId);
 
     const modelRuntime = await initModelRuntimeFromDB(db, userId, provider, workspaceId);

@@ -91,7 +91,7 @@ export const imageRouter = router({
       const asyncTaskModel = new AsyncTaskModel(ctx.serverDB, ctx.userId, workspaceId);
       const generationBatchModel = new GenerationBatchModel(ctx.serverDB, ctx.userId, workspaceId);
       const generationModel = new GenerationModel(ctx.serverDB, ctx.userId, workspaceId);
-      const generationService = new GenerationService(ctx.serverDB, ctx.userId);
+      const generationService = new GenerationService(ctx.serverDB, ctx.userId, workspaceId);
 
       log('Starting async image generation: %O', {
         generationId,

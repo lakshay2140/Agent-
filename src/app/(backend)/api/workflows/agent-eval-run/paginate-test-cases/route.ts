@@ -110,6 +110,7 @@ export const { POST } = serve<PaginateTestCasesPayload>(
         runId,
         testCaseIds: batchTestCaseIds,
         userId,
+        workspaceId: wsId,
       }),
     );
 

@@ -13,6 +13,7 @@ import {
 } from '@/database/models/agentEval';
 import { ThreadModel } from '@/database/models/thread';
 import { messages } from '@/database/schemas';
+import { buildWorkspaceWhere } from '@/database/utils/workspace';
 import { router } from '@/libs/trpc/lambda';
 import { serverDatabase } from '@/libs/trpc/lambda/middleware';
 import { AgentEvalRunService } from '@/server/services/agentEvalRun';
@@ -313,7 +314,10 @@ export const agentEvalExternalRouter = router({
     .input(z.object({ threadId: z.string().optional(), topicId: z.string() }))
     .query(async ({ ctx, input }) => {
       const conditions = [
-        eq(messages.userId, ctx.userId),
+        buildWorkspaceWhere(
+          { userId: ctx.userId, workspaceId: ctx.workspaceId ?? undefined },
+          messages,
+        ),
         eq(messages.topicId, input.topicId),
         isNull(messages.messageGroupId),
       ];

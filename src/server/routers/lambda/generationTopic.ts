@@ -16,7 +16,7 @@ const generationTopicProcedure = wsCompatProcedure.use(serverDatabase).use(async
   return opts.next({
     ctx: {
       fileService: new FileService(ctx.serverDB, ctx.userId, wsId),
-      generationService: new GenerationService(ctx.serverDB, ctx.userId),
+      generationService: new GenerationService(ctx.serverDB, ctx.userId, wsId),
       generationTopicModel: new GenerationTopicModel(ctx.serverDB, ctx.userId, wsId),
     },
   });
