@@ -1958,7 +1958,7 @@ When I am ___, I need ___
   'workspace.wizard.step1.formSubtitle': 'Give your workspace a name and URL.',
   'workspace.wizard.step1.formTitle': 'Setup Your Workspace',
   'workspace.wizard.step1.name.label': 'Workspace name',
-  'workspace.wizard.step1.name.placeholder': 'e.g. Acme Team',
+  'workspace.wizard.step1.name.placeholder': 'Example Team',
   'workspace.wizard.step1.name.required': 'Workspace name is required',
   'workspace.wizard.step1.slug.available': 'This URL is available',
   'workspace.wizard.step1.slug.checking': 'Checking availability…',
@@ -1992,12 +1992,14 @@ When I am ___, I need ___
     'Confirming creates this workspace on Pro and charges ${{fee}} now, plus any applicable taxes. The subscription renews monthly until you cancel. Seats and on-demand usage are billed at month-end.',
   'workspace.wizard.step2.confirmPurchase': 'Confirm purchase',
   'workspace.wizard.step2.createFailed': 'Failed to create workspace',
+  'workspace.wizard.step2.details.description': "See what's included in your selected plan.",
+  'workspace.wizard.step2.details.title': 'Plan Details',
   'workspace.wizard.step2.createFree': 'Create workspace',
   'workspace.wizard.step2.createdToast': 'Workspace {{name}} created.',
   'workspace.wizard.step2.hobbyAgreement':
     'Hobby is free to create and has no monthly credits. Top-ups or AutoTopUp are billed only after you confirm them.',
   'workspace.wizard.step2.header.description': 'Each workspace is billed separately.',
-  'workspace.wizard.step2.header.title': 'Choose Your Plan',
+  'workspace.wizard.step2.header.title': 'Select Your Plan',
   'workspace.wizard.step2.freeLimitReached':
     "You've reached the free workspace limit ({{limit}}). Upgrade to Pro to create more.",
   'workspace.wizard.step2.totalLimitReached':
@@ -2048,7 +2050,7 @@ When I am ___, I need ___
     'Your workspace details have not been saved. Closing now will discard them.',
   'workspace.wizard.closeConfirm.ok': 'Discard',
   'workspace.wizard.closeConfirm.title': 'Discard workspace setup?',
-  'workspace.wizard.title': 'Create workspace',
+  'workspace.wizard.title': 'Create Workspace',
   // Tooltips for action buttons disabled by the active user's workspace role.
   // Wired through `usePermission`; the two role buckets correspond to the
   // RBAC matrix (member can create/edit own; owner has everything).
