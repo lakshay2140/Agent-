@@ -926,6 +926,7 @@
   "minimax-m2.5.description": "MiniMax M2.5 —— 高效代码模型，具备强推理能力。",
   "minimax-m2.7.description": "MiniMax M2.7 —— MiniMax 最新代码模型，推理与工具调用能力进一步增强。",
   "minimax-m2.description": "MiniMax M2 是一款专为编程和智能体工作流打造的高效大语言模型。",
+  "minimax-m3.description": "MiniMax M3 — 最新的 MiniMax 模型，支持视觉功能，具备强大的推理能力，并改进了工具使用。",
   "minimax/minimax-m2.1.description": "MiniMax-M2.1 是一款轻量级、前沿的大语言模型，专为编程、代理工作流和现代应用开发而优化，提供更简洁的输出和更快的响应速度。",
   "minimax/minimax-m2.description": "MiniMax-M2 是一款高性价比模型，擅长编程和智能体任务，适用于多种工程场景。",
   "ministral-3:14b.description": "Ministral 3 14B是Ministral 3系列中最大的模型，提供与更大规模的Mistral Small 3.2 24B模型相当的性能。针对本地部署进行了优化，在包括本地设置在内的各种硬件上提供高性能。",

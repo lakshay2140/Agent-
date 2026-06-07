@@ -137,6 +137,8 @@
   "renameModal.title": "Thema umbenennen",
   "searchPlaceholder": "Themen suchen...",
   "searchResultEmpty": "Keine Suchergebnisse gefunden.",
+  "sidebar.collapseAll": "Alle Gruppen einklappen",
+  "sidebar.expandAll": "Alle Gruppen ausklappen",
   "sidebar.title": "Themen",
   "taskManager.agent": "Aufgaben-Agent",
   "taskManager.welcome": "Frag mich nach deinen Aufgaben",

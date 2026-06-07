@@ -926,6 +926,7 @@
   "minimax-m2.5.description": "MiniMax M2.5 — mô hình mã hóa hiệu quả với khả năng lý luận mạnh mẽ.",
   "minimax-m2.7.description": "MiniMax M2.7 — mô hình mã hóa MiniMax mới nhất với khả năng lý luận và sử dụng công cụ được cải thiện.",
   "minimax-m2.description": "MiniMax M2 là mô hình ngôn ngữ lớn hiệu quả, được xây dựng đặc biệt cho lập trình và quy trình tác tử.",
+  "minimax-m3.description": "MiniMax M3 — mẫu MiniMax mới nhất với hỗ trợ tầm nhìn, khả năng suy luận mạnh mẽ và sử dụng công cụ được cải thiện.",
   "minimax/minimax-m2.1.description": "MiniMax-M2.1 là mô hình ngôn ngữ lớn tiên tiến, nhẹ, được tối ưu hóa cho lập trình, quy trình proxy và phát triển ứng dụng hiện đại, mang lại đầu ra rõ ràng, ngắn gọn và phản hồi nhanh hơn.",
   "minimax/minimax-m2.description": "MiniMax-M2 là mô hình giá trị cao, xuất sắc trong các tác vụ lập trình và tác tử cho nhiều tình huống kỹ thuật.",
   "ministral-3:14b.description": "Ministral 3 14B là mô hình lớn nhất trong dòng Ministral 3, cung cấp hiệu suất tiên tiến tương đương với đối tác Mistral Small 3.2 24B lớn hơn. Được tối ưu hóa cho triển khai cục bộ, nó mang lại hiệu suất cao trên nhiều phần cứng bao gồm cả thiết lập cục bộ.",

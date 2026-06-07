@@ -926,6 +926,7 @@
   "minimax-m2.5.description": "MiniMax M2.5 —— 高效編碼模型，具備強大推理能力。",
   "minimax-m2.7.description": "MiniMax M2.7 —— MiniMax 最新編碼模型，具備更佳推理與工具使用能力。",
   "minimax-m2.description": "MiniMax M2 是一款專為編碼與代理工作流程打造的高效大型語言模型。",
+  "minimax-m3.description": "MiniMax M3 — 最新的 MiniMax 型號，具備視覺支援、強大的推理能力以及改進的工具使用。",
   "minimax/minimax-m2.1.description": "MiniMax-M2.1 是一款輕量且先進的大型語言模型，針對編碼、代理工作流程與現代應用開發進行優化，提供更簡潔的輸出與更快速的感知反應。",
   "minimax/minimax-m2.description": "MiniMax-M2 是一款高性價比模型，擅長處理多種工程場景中的編碼與代理任務。",
   "ministral-3:14b.description": "Ministral 3 14B是Ministral 3系列中最大的模型，提供與更大規模的Mistral Small 3.2 24B模型相當的最先進性能。針對本地部署進行優化，能在包括本地設置在內的各種硬件上提供高性能。",

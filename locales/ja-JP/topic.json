@@ -137,6 +137,8 @@
   "renameModal.title": "トピック名を変更",
   "searchPlaceholder": "トピックを検索...",
   "searchResultEmpty": "検索結果はありません",
+  "sidebar.collapseAll": "すべてのグループを折りたたむ",
+  "sidebar.expandAll": "すべてのグループを展開する",
   "sidebar.title": "トピック",
   "taskManager.agent": "タスクエージェント",
   "taskManager.welcome": "タスクについて聞いてください",

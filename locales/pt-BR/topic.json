@@ -137,6 +137,8 @@
   "renameModal.title": "Renomear tópico",
   "searchPlaceholder": "Buscar Tópicos...",
   "searchResultEmpty": "Nenhum resultado encontrado.",
+  "sidebar.collapseAll": "Recolher todos os grupos",
+  "sidebar.expandAll": "Expandir todos os grupos",
   "sidebar.title": "Tópicos",
   "taskManager.agent": "Agente de Tarefas",
   "taskManager.welcome": "Pergunte-me sobre suas tarefas",

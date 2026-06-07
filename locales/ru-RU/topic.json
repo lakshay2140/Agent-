@@ -137,6 +137,8 @@
   "renameModal.title": "Переименовать тему",
   "searchPlaceholder": "Поиск тем...",
   "searchResultEmpty": "Результаты не найдены.",
+  "sidebar.collapseAll": "Свернуть все группы",
+  "sidebar.expandAll": "Развернуть все группы",
   "sidebar.title": "Темы",
   "taskManager.agent": "Агент задач",
   "taskManager.welcome": "Спросите меня о ваших задачах",

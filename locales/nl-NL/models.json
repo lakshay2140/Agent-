@@ -926,6 +926,7 @@
   "minimax-m2.5.description": "MiniMax M2.5 — efficiënt codeermodel met sterke redeneervaardigheden.",
   "minimax-m2.7.description": "MiniMax M2.7 — nieuwste MiniMax codeermodel met verbeterde redenering en hulpmiddelengebruik.",
   "minimax-m2.description": "MiniMax M2 is een efficiënt groot taalmodel dat speciaal is ontwikkeld voor programmeer- en agentworkflows.",
+  "minimax-m3.description": "MiniMax M3 — nieuwste MiniMax-model met visuele ondersteuning, sterk redeneervermogen en verbeterd gebruik van hulpmiddelen.",
   "minimax/minimax-m2.1.description": "MiniMax-M2.1 is een lichtgewicht, geavanceerd groot taalmodel geoptimaliseerd voor programmeren, proxyworkflows en moderne applicatieontwikkeling, met schonere, beknoptere output en snellere reactietijden.",
   "minimax/minimax-m2.description": "MiniMax-M2 is een waardevol model dat uitblinkt in programmeer- en agenttaken voor veel technische scenario’s.",
   "ministral-3:14b.description": "Ministral 3 14B is het grootste model in de Ministral 3-serie, met state-of-the-art prestaties vergelijkbaar met de grotere Mistral Small 3.2 24B tegenhanger. Geoptimaliseerd voor lokale implementatie, levert het hoge prestaties op verschillende hardware, inclusief lokale setups.",

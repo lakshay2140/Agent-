@@ -137,6 +137,8 @@
   "renameModal.title": "Konuyu Yeniden Adlandır",
   "searchPlaceholder": "Konularda Ara...",
   "searchResultEmpty": "Arama sonucu bulunamadı.",
+  "sidebar.collapseAll": "Tüm grupları daralt",
+  "sidebar.expandAll": "Tüm grupları genişlet",
   "sidebar.title": "Konular",
   "taskManager.agent": "Görev Aracısı",
   "taskManager.welcome": "Görevlerin hakkında bana soru sor",

@@ -926,6 +926,7 @@
   "minimax-m2.5.description": "MiniMax M2.5 — 強力な推論能力を備えた効率的なコーディングモデル。",
   "minimax-m2.7.description": "MiniMax M2.7 — 推論とツール使用が向上した最新のMiniMaxコーディングモデル。",
   "minimax-m2.description": "MiniMax M2は、コーディングやエージェントワークフローに特化して構築された高効率な大規模言語モデルです。",
+  "minimax-m3.description": "MiniMax M3 — 最新のMiniMaxモデル。視覚サポート、強力な推論能力、そして改良されたツール使用を備えています。",
   "minimax/minimax-m2.1.description": "MiniMax-M2.1は、コーディング、プロキシワークフロー、現代的なアプリ開発に最適化された軽量かつ最先端の大規模言語モデルで、より簡潔で明瞭な出力と高速な応答を提供します。",
   "minimax/minimax-m2.description": "MiniMax-M2 は、エンジニアリングシナリオにおけるコーディングとエージェントタスクに優れた高価値モデルです。",
   "ministral-3:14b.description": "Ministral 3 14Bは、Ministral 3シリーズで最大のモデルで、より大きなMistral Small 3.2 24Bモデルに匹敵する最先端のパフォーマンスを提供します。ローカル展開向けに最適化されており、ローカルセットアップを含むさまざまなハードウェアで高いパフォーマンスを発揮します。",

@@ -137,6 +137,8 @@
   "renameModal.title": "Renommer le sujet",
   "searchPlaceholder": "Rechercher des sujets...",
   "searchResultEmpty": "Aucun résultat trouvé.",
+  "sidebar.collapseAll": "Réduire tous les groupes",
+  "sidebar.expandAll": "Développer tous les groupes",
   "sidebar.title": "Sujets",
   "taskManager.agent": "Agent de tâches",
   "taskManager.welcome": "Demandez-moi à propos de vos tâches",

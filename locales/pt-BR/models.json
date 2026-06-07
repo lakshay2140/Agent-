@@ -926,6 +926,7 @@
   "minimax-m2.5.description": "MiniMax M2.5 — modelo eficiente de programação com fortes habilidades de raciocínio.",
   "minimax-m2.7.description": "MiniMax M2.7 — modelo mais recente da MiniMax com raciocínio aprimorado e melhor uso de ferramentas.",
   "minimax-m2.description": "MiniMax M2 é um modelo de linguagem grande e eficiente, construído especificamente para fluxos de trabalho de programação e agentes.",
+  "minimax-m3.description": "MiniMax M3 — o mais recente modelo MiniMax com suporte de visão, raciocínio avançado e uso aprimorado de ferramentas.",
   "minimax/minimax-m2.1.description": "MiniMax-M2.1 é um modelo de linguagem grande, leve e de ponta, otimizado para programação, fluxos de trabalho com agentes e desenvolvimento moderno de aplicações, oferecendo saídas mais limpas, concisas e com tempos de resposta mais rápidos.",
   "minimax/minimax-m2.description": "MiniMax-M2 é um modelo de alto valor que se destaca em tarefas de programação e agentes em diversos cenários de engenharia.",
   "ministral-3:14b.description": "Ministral 3 14B é o maior modelo da série Ministral 3, oferecendo desempenho de última geração comparável ao seu equivalente maior, o Mistral Small 3.2 24B. Otimizado para implantação local, entrega alto desempenho em diversos hardwares, incluindo configurações locais.",

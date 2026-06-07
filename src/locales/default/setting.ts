@@ -1735,7 +1735,7 @@ When I am ___, I need ___
     "This is your workspace's URL namespace. Members can use it to access shared resources.",
   'workspace.general.url.hint': 'Please use {{max}} characters at maximum.',
   'workspace.general.url.invalidBrandProtected':
-    'This workspace URL may be associated with a protected brand. To request it, contact us from your organization email.',
+    'This workspace URL is associated with a protected brand. Please apply from your organization email.',
   'workspace.general.url.invalidConsecutive': 'Slug cannot contain consecutive dashes.',
   'workspace.general.url.invalidLength': 'Slug must be 3–32 characters long.',
   'workspace.general.url.invalidPattern':
@@ -1744,10 +1744,16 @@ When I am ___, I need ___
   'workspace.general.url.renameWarning': 'Renaming will break existing links to this workspace.',
   'workspace.general.url.taken': 'This URL is already taken.',
   'workspace.general.url.title': 'Workspace URL',
-  'workspace.slugBrandApply.button': 'Apply via email',
+  'workspace.slugBrandApply.button': 'Apply',
   'workspace.slugBrandApply.mailBody':
     'Hi LobeHub team,\n\nI would like to request the workspace URL "{{slug}}" (https://lobehub.com/{{slug}}).\n\n- Brand / organization I represent:\n- Official website / domain:\n- My role in the organization:\n- Organization email (please reply from this address):\n\nThanks!',
+  'workspace.slugBrandApply.mailButton': 'Apply via email',
   'workspace.slugBrandApply.mailSubject': 'Workspace URL brand request: {{slug}}',
+  'workspace.slugBrandApply.modalCreateTip':
+    'You can also create your workspace with another URL now and email us at {{email}} from your organization email to request this one later.',
+  'workspace.slugBrandApply.modalDesc':
+    'This URL is reserved for a protected brand. If you own this brand, apply from your organization email and we’ll review your request shortly.',
+  'workspace.slugBrandApply.modalTitle': 'Request a protected brand URL',
   'workspace.member.demote': 'Demote to member',
   'workspace.member.demoteConfirm.content': 'This member will lose owner privileges.',
   'workspace.member.demoteConfirm.title': 'Demote owner?',
@@ -1947,9 +1953,10 @@ When I am ___, I need ___
   'workspace.wizard.step1.name.placeholder': 'e.g. Acme Team',
   'workspace.wizard.step1.name.required': 'Workspace name is required',
   'workspace.wizard.step1.slug.invalidBrandProtected':
-    'This workspace URL may be associated with a protected brand. To request it, contact us from your organization email.',
+    'This workspace URL is associated with a protected brand. Please apply from your organization email.',
   'workspace.wizard.step1.slug.invalidConsecutive': 'Slug cannot contain consecutive dashes.',
-  'workspace.wizard.step1.slug.invalidLength': 'Slug must be 3–32 characters long.',
+  'workspace.wizard.step1.slug.invalidLength':
+    'Workspace URL must be {{min}}–{{max}} characters long.',
   'workspace.wizard.step1.slug.invalidPattern':
     'Slug must start and end with a letter or number; only lowercase letters, numbers and single dashes are allowed.',
   'workspace.wizard.step1.slug.invalidReserved': 'That slug is reserved. Please choose another.',
@@ -1971,7 +1978,7 @@ When I am ___, I need ___
   'workspace.wizard.step2.billing.totalFreeHint': 'Free for a solo workspace.',
   'workspace.wizard.step2.billing.totalMonthHint': 'Platform fee today · seats billed at month-end',
   'workspace.wizard.step2.chargeDisclosure':
-    'Confirming creates this workspace on Pro and charges ${{fee}} now, plus any applicable taxes. The subscription renews monthly until you cancel. Seats and on-demand usage are billed at month-end; reaching a billing threshold may trigger an earlier charge.',
+    'Confirming creates this workspace on Pro and charges ${{fee}} now, plus any applicable taxes. The subscription renews monthly until you cancel. Seats and on-demand usage are billed at month-end.',
   'workspace.wizard.step2.confirmPurchase': 'Confirm purchase',
   'workspace.wizard.step2.createFailed': 'Failed to create workspace',
   'workspace.wizard.step2.createFree': 'Create workspace',
@@ -1996,7 +2003,7 @@ When I am ___, I need ___
   'workspace.wizard.step2.left.creditsProHint': 'Shared workspace pool · seats do not add credits',
   'workspace.wizard.step2.left.freeHeadline': 'Solo workspace',
   'workspace.wizard.step2.left.freeTagline': 'For individual use. Upgrade later to invite members.',
-  'workspace.wizard.step2.left.headline': 'Team workspace {{plan}}',
+  'workspace.wizard.step2.left.headline': 'Team workspace',
   'workspace.wizard.step2.left.hobbyTopUpHint':
     'Top up anytime: ${{price}}/M ({{percent}}% above base, with no subscription fee)',
   'workspace.wizard.step2.left.proTagline': '${{fee}}/seat/month. Extra usage is billed on demand.',

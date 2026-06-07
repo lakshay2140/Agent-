@@ -137,6 +137,8 @@
   "renameModal.title": "تغییر نام موضوع",
   "searchPlaceholder": "جستجوی گفت‌وگوها...",
   "searchResultEmpty": "نتیجه‌ای برای جستجو یافت نشد.",
+  "sidebar.collapseAll": "بستن همه گروه‌ها",
+  "sidebar.expandAll": "باز کردن همه گروه‌ها",
   "sidebar.title": "موضوعات",
   "taskManager.agent": "عامل وظایف",
   "taskManager.welcome": "در مورد کارهایت از من بپرس",

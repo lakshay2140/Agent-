@@ -137,6 +137,8 @@
   "renameModal.title": "Đổi tên chủ đề",
   "searchPlaceholder": "Tìm kiếm chủ đề...",
   "searchResultEmpty": "Không tìm thấy kết quả tìm kiếm.",
+  "sidebar.collapseAll": "Thu gọn tất cả nhóm",
+  "sidebar.expandAll": "Mở rộng tất cả nhóm",
   "sidebar.title": "Chủ đề",
   "taskManager.agent": "Tác vụ Agent",
   "taskManager.welcome": "Hãy hỏi tôi về các công việc của bạn",

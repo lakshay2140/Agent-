@@ -926,6 +926,7 @@
   "minimax-m2.5.description": "MiniMax M2.5 — güçlü akıl yürütme yeteneklerine sahip verimli kodlama modeli.",
   "minimax-m2.7.description": "MiniMax M2.7 — geliştirilmiş akıl yürütme ve araç kullanımı sunan en yeni MiniMax kodlama modeli.",
   "minimax-m2.description": "MiniMax M2, özellikle kodlama ve ajan iş akışları için oluşturulmuş verimli bir büyük dil modelidir.",
+  "minimax-m3.description": "MiniMax M3 — en son MiniMax modeli, görsel destek, güçlü akıl yürütme ve geliştirilmiş araç kullanımı ile.",
   "minimax/minimax-m2.1.description": "MiniMax-M2.1, kodlama, vekil iş akışları ve modern uygulama geliştirme için optimize edilmiş, hafif ve son teknoloji bir büyük dil modelidir. Daha temiz, özlü çıktılar ve daha hızlı algısal yanıt süreleri sunar.",
   "minimax/minimax-m2.description": "MiniMax-M2, birçok mühendislik senaryosu için kodlama ve ajan görevlerinde üstün performans gösteren yüksek değerli bir modeldir.",
   "ministral-3:14b.description": "Ministral 3 14B, Ministral 3 serisindeki en büyük modeldir ve daha büyük Mistral Small 3.2 24B muadili ile karşılaştırılabilir en son teknoloji performansı sunar. Yerel dağıtım için optimize edilmiştir ve yerel kurulumlar dahil olmak üzere çeşitli donanımlarda yüksek performans sağlar.",
