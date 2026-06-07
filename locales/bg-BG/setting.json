@@ -1702,7 +1702,6 @@
   "workspace.invitePage.invitedBy": "Поканен от",
   "workspace.invitePage.invitedEmail": "Поканен имейл",
   "workspace.invitePage.invitedTo": "Поканен да се присъедини",
-  "workspace.invitePage.invitedToDesc": "Приемете, за да си сътрудничите с екипа и да споделяте неговите агенти, контекст и страници.",
   "workspace.invitePage.memberLimitSubtitle": "Това работно пространство вече има {{limit}} членове. Помолете собственик да премахне член преди да се присъедините.",
   "workspace.invitePage.memberLimitTitle": "Работното пространство е пълно",
   "workspace.invitePage.notFoundSubtitle": "Тази връзка за покана е невалидна. Проверете URL или помолете собственика на екипа да изпрати нова.",

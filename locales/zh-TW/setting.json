@@ -1702,7 +1702,6 @@
   "workspace.invitePage.invitedBy": "邀請者",
   "workspace.invitePage.invitedEmail": "邀請的電子郵件",
   "workspace.invitePage.invitedTo": "邀請加入",
-  "workspace.invitePage.invitedToDesc": "接受邀請以與團隊合作，共享其代理、上下文和頁面。",
   "workspace.invitePage.memberLimitSubtitle": "此工作區已經有 {{limit}} 名成員。請要求擁有者在加入之前移除一名成員。",
   "workspace.invitePage.memberLimitTitle": "工作區已滿",
   "workspace.invitePage.notFoundSubtitle": "此邀請連結無效。請仔細檢查 URL 或要求團隊擁有者發送新的邀請。",

@@ -1702,7 +1702,6 @@
   "workspace.invitePage.invitedBy": "مدعو بواسطة",
   "workspace.invitePage.invitedEmail": "البريد الإلكتروني المدعو",
   "workspace.invitePage.invitedTo": "مدعو للانضمام",
-  "workspace.invitePage.invitedToDesc": "قبول التعاون مع الفريق ومشاركة وكلائه، وسياقاته، وصفحاته.",
   "workspace.invitePage.memberLimitSubtitle": "هذه مساحة العمل تحتوي بالفعل على {{limit}} أعضاء. اطلب من مالك إزالة عضو قبل الانضمام.",
   "workspace.invitePage.memberLimitTitle": "مساحة العمل ممتلئة",
   "workspace.invitePage.notFoundSubtitle": "رابط الدعوة هذا غير صالح. تحقق من عنوان URL أو اطلب من مالك الفريق إرسال دعوة جديدة.",

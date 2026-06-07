@@ -1823,9 +1823,7 @@ When I am ___, I need ___
   'workspace.invitePage.invitedAs': 'Invited as',
   'workspace.invitePage.invitedBy': 'Invited by',
   'workspace.invitePage.invitedEmail': 'Invited email',
-  'workspace.invitePage.invitedTo': "You're invited to join",
-  'workspace.invitePage.invitedToDesc':
-    'Accept to collaborate with the team and share its Agents, Context, and Pages.',
+  'workspace.invitePage.invitedTo': '{{inviter}} invited you to join the workspace',
   'workspace.invitePage.memberLimitSubtitle':
     'This workspace already has {{limit}} members. Ask an owner to remove a member before joining.',
   'workspace.invitePage.memberLimitTitle': 'Workspace Is Full',
