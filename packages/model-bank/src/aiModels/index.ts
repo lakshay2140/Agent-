@@ -65,6 +65,7 @@ import { default as straico } from './straico';
 import { default as streamlake } from './streamlake';
 import { default as taichu } from './taichu';
 import { default as tencentcloud } from './tencentcloud';
+import { default as tensorix } from './tensorix';
 import { default as togetherai } from './togetherai';
 import { default as upstage } from './upstage';
 import { default as v0 } from './v0';
@@ -171,6 +172,7 @@ const staticModelMap: ModelsMap = {
   streamlake,
   taichu,
   tencentcloud,
+  tensorix,
   togetherai,
   upstage,
   v0,
@@ -284,6 +286,7 @@ export { default as straico } from './straico';
 export { default as streamlake } from './streamlake';
 export { default as taichu } from './taichu';
 export { default as tencentcloud } from './tencentcloud';
+export { default as tensorix } from './tensorix';
 export { default as togetherai } from './togetherai';
 export { default as upstage } from './upstage';
 export { default as v0 } from './v0';

@@ -65,6 +65,7 @@ export enum ModelProvider {
   StreamLake = 'streamlake',
   Taichu = 'taichu',
   TencentCloud = 'tencentcloud',
+  Tensorix = 'tensorix',
   TogetherAI = 'togetherai',
   Upstage = 'upstage',
   V0 = 'v0',
