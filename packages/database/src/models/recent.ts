@@ -6,6 +6,7 @@ import { agents, DOCUMENT_FOLDER_TYPE, documents, tasks, topics } from '../schem
 import type { LobeChatDatabase } from '../type';
 
 export interface RecentDbItem {
+  favorite: boolean;
   id: string;
   metadata?: any;
   routeGroupId: string | null;
@@ -40,6 +41,7 @@ export class RecentModel {
   queryRecent = async (limit: number = 10): Promise<RecentDbItem[]> => {
     const topicArm = this.db
       .select({
+        favorite: topics.favorite,
         id: topics.id,
         metadata: sql<any>`${topics.metadata}`.as('metadata'),
         routeGroupId: sql<string | null>`${topics.groupId}`.as('route_group_id'),
@@ -65,6 +67,7 @@ export class RecentModel {
 
     const documentArm = this.db
       .select({
+        favorite: sql<boolean>`false`.as('favorite'),
         id: documents.id,
         metadata: sql<any>`NULL`.as('metadata'),
         routeGroupId: sql<string | null>`NULL`.as('route_group_id'),
@@ -89,6 +92,7 @@ export class RecentModel {
 
     const taskArm = this.db
       .select({
+        favorite: sql<boolean>`false`.as('favorite'),
         id: tasks.id,
         metadata: sql<any>`NULL`.as('metadata'),
         routeGroupId: sql<string | null>`NULL`.as('route_group_id'),
@@ -113,6 +117,7 @@ export class RecentModel {
       .limit(limit);
 
     return rows.map((row) => ({
+      favorite: row.favorite,
       id: row.id,
       metadata: row.metadata ?? undefined,
       routeGroupId: row.routeGroupId,
