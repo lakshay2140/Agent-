@@ -1,7 +1,7 @@
 import type { ChatTopicMetadata, ChatTopicStatus } from '@lobechat/types';
 import { Flexbox, Icon, Skeleton, Tag } from '@lobehub/ui';
 import { createStaticStyles, cssVar, keyframes, useTheme } from 'antd-style';
-import { CheckCircle2, Hand, HashIcon, MessageSquareDashed } from 'lucide-react';
+import { CheckCircle2, Hand, MessageSquareDashed, StarIcon } from 'lucide-react';
 import { memo, Suspense, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -261,12 +261,13 @@ const TopicItem = memo<TopicItemProps>(({ id, title, fav, active, threadId, meta
           }
           return (
             <Icon
-              icon={HashIcon}
+              fill={fav ? cssVar.colorWarning : 'transparent'}
+              icon={StarIcon}
               size={'small'}
               style={{
-                color: cssVar.colorTextDescription,
+                color: fav ? cssVar.colorWarning : cssVar.colorTextDescription,
                 // Heterogeneous agents (Claude Code, Codex, …) have no chat-style
-                // topic semantics, so suppress the `#` glyph while keeping its
+                // topic semantics, so suppress the topic marker while keeping its
                 // box so the title stays aligned with sibling rows.
                 visibility: isHeterogeneousAgent ? 'hidden' : undefined,
               }}
